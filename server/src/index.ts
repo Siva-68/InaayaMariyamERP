@@ -59,12 +59,13 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ── Session ─────────────────────────────────────────────────
+const TEN_YEARS_SECONDS = 10 * 365 * 24 * 60 * 60;
 const sessionStore =
   process.env.NODE_ENV !== 'test' && process.env.MONGODB_URI
     ? MongoStore.create({
         mongoUrl: process.env.MONGODB_URI,
         collectionName: 'sessions',
-        ttl: parseInt(process.env.SESSION_TTL_HOURS ?? '8') * 60 * 60,
+        ttl: parseInt(process.env.SESSION_TTL_HOURS ? String(parseInt(process.env.SESSION_TTL_HOURS, 10) * 3600) : String(TEN_YEARS_SECONDS), 10),
         autoRemove: 'interval',
         autoRemoveInterval: 60,
       })

@@ -5,6 +5,7 @@ import {
   getInvoiceById,
   downloadInvoicePdf,
   recordAdditionalPayment,
+  deleteInvoice,
   createInvoiceSchema,
   addPaymentSchema,
 } from '../controllers/invoiceController';
@@ -34,6 +35,14 @@ router.post(
   requireRole('admin', 'billing_operator'),
   validateBody(addPaymentSchema),
   recordAdditionalPayment
+);
+
+// Deleting past invoices: admin only
+router.delete(
+  '/:id',
+  requireAuth,
+  requireRole('admin'),
+  deleteInvoice
 );
 
 export default router;

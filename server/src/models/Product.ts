@@ -12,6 +12,8 @@ export interface IProduct extends Document {
   purchasePrice: mongoose.Types.Decimal128;
   sellingPrice: mongoose.Types.Decimal128;
   mrp?: mongoose.Types.Decimal128 | null;
+  cgstRate?: number | null;
+  sgstRate?: number | null;
   gstRate?: number | null;
   stock: number;
   lowStockThreshold: number;
@@ -80,9 +82,17 @@ const ProductSchema = new Schema<IProduct>(
       type: Schema.Types.Decimal128,
       default: null,
     },
+    cgstRate: {
+      type: Number,
+      default: 2.5,
+    },
+    sgstRate: {
+      type: Number,
+      default: 2.5,
+    },
     gstRate: {
       type: Number,
-      default: null, // Unconfirmed until verified by accountant
+      default: 5,
     },
     stock: {
       type: Number,

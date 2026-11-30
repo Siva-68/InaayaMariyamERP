@@ -22,6 +22,7 @@ import Decimal from 'decimal.js';
 import { productService } from '../services/productService';
 import { invoiceService } from '../services/invoiceService';
 import { api } from '../services/api';
+import { numberToIndianWords } from '../utils/numberToWords';
 import type { Product } from '../types/product';
 import type { CartItem, Invoice } from '../types/invoice';
 
@@ -140,7 +141,10 @@ export default function NewBillPage() {
           name: product.name,
           unit: product.packType || 'packet',
           sellingPrice: product.sellingPrice,
-          gstRate: product.gstRate ?? null,
+          gstRate:
+            product.gstRate !== null && product.gstRate !== undefined
+              ? product.gstRate
+              : ((product.cgstRate ?? 2.5) + (product.sgstRate ?? 2.5)),
           quantity: 1,
           availableStock: product.stock,
         },
@@ -402,7 +406,7 @@ export default function NewBillPage() {
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm focus:outline-none focus:border-primary focus:bg-white"
-                    placeholder="Name : hinaya"
+                    placeholder="Inaaya"
                   />
                 </div>
               </div>
@@ -768,7 +772,7 @@ export default function NewBillPage() {
               </div>
             </div>
 
-            {/* ── Exact Receipt Box (Matching User Handwritten Diagram & GST Specs) ── */}
+            {/* ── Exact Receipt Box (Matching User Specifications & GST Specs) ── */}
             <div
               className={`printable-receipt p-6 border-2 border-dashed border-gray-300 rounded-2xl bg-white text-gray-900 ${
                 billFontStyle === 'times'
@@ -780,116 +784,82 @@ export default function NewBillPage() {
                   : 'font-courier'
               } text-xs space-y-4`}
             >
-              {/* Header: Shop Name & Address */}
-              <div className="text-center space-y-1 pb-2 border-b border-gray-200">
-                <div className="text-xl font-bold tracking-tight text-primary">INAAYA ENTERPRISES</div>
-                <div className="text-[11px] text-gray-600">
+              {/* Header: Shop Name followed by Address in next line, both centered */}
+              <div className="text-center space-y-1 pb-2 border-b border-primary/20">
+                <div className="text-xl font-extrabold tracking-tight text-primary">INAAYA ENTERPRISES</div>
+                <div className="text-[11px] text-gray-700 max-w-md mx-auto leading-relaxed">
                   38/185, Pattali Street East , Adivaram , Sivagiripatti , Dindigul , Tamil Nadu - 624601
                 </div>
               </div>
 
-              {/* Line 1: Mobile No (Left) | GST No (Right) */}
-              <div className="flex justify-between items-center text-[11px] font-semibold">
-                <span>Mobile No : 9597038755 , 7010760392</span>
+              {/* Followed by contact number of owner and GSTIN no */}
+              <div className="flex justify-between items-center text-[11px] font-semibold text-gray-800">
+                <span>Contact No : 9597038755 , 7010760392</span>
                 <span>GSTIN : 33BEWPA6233E1ZO</span>
               </div>
 
-              {/* Line 2: Customer Name (Left) | Customer MobileNum (Right) */}
-              <div className="flex justify-between items-center text-[11px] font-bold text-emerald-800">
+              {/* Followed by Customer Name (Left) and Customer Number (Right) below owner num and GSTIN */}
+              <div className="flex justify-between items-center text-[11px] font-bold text-primary">
                 <span>Customer Name : {completedInvoice.customerName}</span>
-                <span>Customer MobileNum : +91 {completedInvoice.customerMobile}</span>
+                <span>Customer Number : +91 {completedInvoice.customerMobile}</span>
               </div>
 
-              {/* Line 3: Invoice Number (Left) | Date (Right) */}
+              {/* Invoice Number (Left) | Date (Right) */}
               <div className="flex justify-between items-center text-[10px] text-gray-500 pb-2 border-b border-gray-200">
                 <span>Invoice No : {completedInvoice.invoiceNumber}</span>
                 <span>Date : {new Date(completedInvoice.invoicedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
               </div>
 
-              {/* Table: S.No | Description | Quantity | Price | GST % | Total */}
+              {/* Table: S.No | Description | Price | CGST (2.5%) | SGST (2.5%) | Total Price */}
               <table className="w-full text-left text-[11px]">
                 <thead>
-                  <tr className="border-b-2 border-gray-300 text-gray-600 uppercase">
-                    <th className="py-1.5 w-10">S.No</th>
-                    <th className="py-1.5">Description</th>
-                    <th className="py-1.5 text-center w-16">Quantity</th>
-                    <th className="py-1.5 text-right w-16">Price</th>
-                    <th className="py-1.5 text-center w-16">GST %</th>
-                    <th className="py-1.5 text-right w-20">Total</th>
+                  <tr className="border-b-2 border-primary/30 text-gray-800 uppercase font-bold text-[10px]">
+                    <th className="py-2 px-1 w-10 text-center">S.No</th>
+                    <th className="py-2 px-2">Description</th>
+                    <th className="py-2 px-2 text-right w-20">Price</th>
+                    <th className="py-2 px-2 text-right w-20">CGST (2.5%)</th>
+                    <th className="py-2 px-2 text-right w-20">SGST (2.5%)</th>
+                    <th className="py-2 px-2 text-right w-24">Total Price</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {completedInvoice.lines.map((l, idx) => (
                     <tr key={idx}>
-                      <td className="py-2 text-gray-500">{idx + 1}</td>
-                      <td className="py-2 font-semibold text-gray-900">{l.productName}</td>
-                      <td className="py-2 text-center">{l.quantity} {l.unit}</td>
-                      <td className="py-2 text-right">₹{Number(l.sellingPrice).toFixed(2)}</td>
-                      <td className="py-2 text-center font-bold text-primary">{l.gstRate ?? 5}%</td>
-                      <td className="py-2 text-right font-semibold">₹{Number(l.lineTotal).toFixed(2)}</td>
+                      <td className="py-2.5 px-1 text-center text-gray-500">{idx + 1}</td>
+                      <td className="py-2.5 px-2 font-semibold text-gray-900">
+                        {l.productName} {l.quantity > 1 ? `(Qty: ${l.quantity})` : ''}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.taxableAmount || l.sellingPrice).toFixed(2)}</td>
+                      <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.cgst || 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.sgst || 0).toFixed(2)}</td>
+                      <td className="py-2.5 px-2 text-right font-bold text-gray-900">₹{Number(l.lineTotal).toFixed(2)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
 
-              {/* Summary Under Table on Right: GST Rates & Percentages before Total */}
-              <div className="pt-2 border-t border-gray-200 flex justify-end">
-                <div className="w-64 space-y-1.5 text-right text-[11px]">
-                  <div className="flex justify-between text-gray-600">
-                    <span>Taxable Subtotal:</span>
-                    <span>₹{completedInvoice.subtotalTaxable}</span>
+              {/* Grand Total in Numbers & Words */}
+              <div className="pt-3 border-t-2 border-primary/30 space-y-2">
+                <div className="flex justify-between items-center">
+                  <div className="text-[11px] text-gray-600">
+                    <div>Taxable Value: ₹{completedInvoice.subtotalTaxable}</div>
+                    <div>Total Tax (CGST+SGST): ₹{new Decimal(completedInvoice.totalCgst || '0').plus(completedInvoice.totalSgst || '0').toFixed(2)}</div>
                   </div>
-
-                  {/* Explicit GST rate breakdown applied before Total */}
-                  {Array.from(new Set(completedInvoice.lines.map((l) => l.gstRate ?? 5))).map((rate) => {
-                    const linesAtRate = completedInvoice.lines.filter((l) => (l.gstRate ?? 5) === rate);
-                    const cgstAtRate = linesAtRate
-                      .reduce((acc, cur) => acc.plus(cur.cgst || '0'), new Decimal(0))
-                      .toFixed(2);
-                    const sgstAtRate = linesAtRate
-                      .reduce((acc, cur) => acc.plus(cur.sgst || '0'), new Decimal(0))
-                      .toFixed(2);
-                    const totalTaxAtRate = new Decimal(cgstAtRate).plus(sgstAtRate).toFixed(2);
-
-                    return (
-                      <div key={rate} className="py-1 border-t border-dashed border-gray-200 text-gray-600">
-                        <div className="flex justify-between text-[10px]">
-                          <span>CGST ({(rate / 2).toFixed(1)}%):</span>
-                          <span>₹{cgstAtRate}</span>
-                        </div>
-                        <div className="flex justify-between text-[10px]">
-                          <span>SGST ({(rate / 2).toFixed(1)}%):</span>
-                          <span>₹{sgstAtRate}</span>
-                        </div>
-                        <div className="flex justify-between font-bold text-primary text-[11px] pt-0.5">
-                          <span>GST {rate}% Applied:</span>
-                          <span>₹{totalTaxAtRate}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  <div className="flex justify-between font-bold text-sm text-gray-900 pt-1.5 border-t-2 border-gray-400">
-                    <span>Net Total:</span>
-                    <span className="text-primary font-extrabold text-base">₹{completedInvoice.grandTotal}</span>
+                  <div className="text-right">
+                    <div className="text-xs font-semibold text-gray-500">GRAND TOTAL:</div>
+                    <div className="text-xl font-extrabold text-primary">₹{completedInvoice.grandTotal}</div>
                   </div>
-                  <div className="flex justify-between text-gray-600 text-[10px]">
-                    <span>Amount Paid:</span>
-                    <span className="text-emerald-700 font-semibold">₹{completedInvoice.amountPaid}</span>
-                  </div>
-                  {parseFloat(completedInvoice.outstandingAmount) > 0 && (
-                    <div className="flex justify-between text-red-600 font-semibold text-[10px]">
-                      <span>Balance Due:</span>
-                      <span>₹{completedInvoice.outstandingAmount}</span>
-                    </div>
-                  )}
+                </div>
+
+                <div className="p-2.5 bg-primary-light rounded-xl text-[11px] font-bold text-primary border border-primary/10">
+                  Amount in Words: {numberToIndianWords(completedInvoice.grandTotal)}
                 </div>
               </div>
 
-              {/* Bottom Appreciation Message */}
+              {/* Small Quote for thanking for buying goods here */}
               <div className="pt-3 border-t border-gray-200 text-center">
-                <div className="text-[10px] text-gray-600 italic">
-                  “Thank you for choosing INAAYA ENTERPRISES! Your support means a lot to us. We look forward to serving you again.”
+                <div className="text-xs font-bold text-primary">
+                  “Thank you for buying the goods here. Visit again.”
                 </div>
               </div>
             </div>

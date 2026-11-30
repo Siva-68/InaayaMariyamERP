@@ -2,6 +2,10 @@ import type { SessionOptions } from 'express-session';
 
 const isProd = process.env.NODE_ENV === 'production';
 
+// Unlimited / persistent session TTL (10 years) so users are never automatically logged out
+const TEN_YEARS_HOURS = 10 * 365 * 24;
+const sessionTtlHours = parseInt(process.env.SESSION_TTL_HOURS ?? String(TEN_YEARS_HOURS), 10);
+
 export const sessionOptions: Omit<SessionOptions, 'store'> = {
   secret: process.env.SESSION_SECRET ?? 'dev-secret-change-in-production',
   resave: false,
@@ -11,7 +15,7 @@ export const sessionOptions: Omit<SessionOptions, 'store'> = {
     httpOnly: true,
     secure: isProd,          // HTTPS only in production
     sameSite: 'lax',
-    maxAge: parseInt(process.env.SESSION_TTL_HOURS ?? '8') * 60 * 60 * 1000,
+    maxAge: sessionTtlHours * 60 * 60 * 1000,
   },
   rolling: true, // reset TTL on activity
 };

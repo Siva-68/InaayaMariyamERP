@@ -69,9 +69,9 @@ describe('Past Invoices & A4 PDF Generator', () => {
       expect(res.status).toBe(404);
     });
 
-    it('DELETE /api/invoices/:id is not permitted (returns 404 - endpoint does not exist)', async () => {
+    it('DELETE /api/invoices/:id requires admin authentication (returns 401 without session)', async () => {
       const res = await request(app).delete('/api/invoices/64b1f2e9a1b2c3d4e5f6a7b8');
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(401);
     });
   });
 });

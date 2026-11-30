@@ -11,6 +11,8 @@ export interface Product {
   purchasePrice?: string; // string representation of Decimal128 (hidden for billing operator)
   sellingPrice: string;
   mrp?: string | null;
+  cgstRate?: number | null;
+  sgstRate?: number | null;
   gstRate?: number | null;
   stock: number;
   lowStockThreshold: number;

@@ -6,6 +6,8 @@ import {
   Download,
   Share2,
   Eye,
+  Trash2,
+  AlertTriangle,
   IndianRupee,
   CheckCircle2,
   Clock,
@@ -20,9 +22,14 @@ import {
 import Decimal from 'decimal.js';
 import { invoiceService } from '../services/invoiceService';
 import { api } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import { numberToIndianWords } from '../utils/numberToWords';
 import type { Invoice } from '../types/invoice';
 
 export default function PastInvoicesPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +43,8 @@ export default function PastInvoicesPage() {
   // Modals
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [paymentTargetInvoice, setPaymentTargetInvoice] = useState<Invoice | null>(null);
+  const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<Invoice | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
 
   // Fetch invoices
   const fetchInvoices = useCallback(async () => {
@@ -112,6 +121,23 @@ export default function PastInvoicesPage() {
       ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(text)}`
       : `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(waUrl, '_blank');
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteInvoiceTarget) return;
+    setDeleting(true);
+    try {
+      await invoiceService.deleteInvoice(deleteInvoiceTarget._id);
+      setDeleteInvoiceTarget(null);
+      if (selectedInvoice?._id === deleteInvoiceTarget._id) {
+        setSelectedInvoice(null);
+      }
+      fetchInvoices();
+    } catch (err: unknown) {
+      setError((err as Error).message || 'Failed to delete invoice');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -327,6 +353,15 @@ export default function PastInvoicesPage() {
                           >
                             <Share2 size={17} />
                           </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => setDeleteInvoiceTarget(inv)}
+                              title="Delete Invoice"
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          )}
                           {!isPaid && (
                             <button
                               onClick={() => setPaymentTargetInvoice(inv)}
@@ -403,6 +438,15 @@ export default function PastInvoicesPage() {
                     >
                       <Share2 size={16} />
                     </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => setDeleteInvoiceTarget(inv)}
+                        className="p-2 text-red-500 hover:bg-red-50 rounded-lg min-h-touch"
+                        title="Delete Invoice"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                     {!isPaid && (
                       <button
                         onClick={() => setPaymentTargetInvoice(inv)}
@@ -423,10 +467,12 @@ export default function PastInvoicesPage() {
       {selectedInvoice && (
         <InvoiceDetailModal
           invoice={selectedInvoice}
+          isAdmin={isAdmin}
           onClose={() => setSelectedInvoice(null)}
           onDownloadPdf={(font?: string) => handleDownloadPdf(selectedInvoice._id, selectedInvoice.invoiceNumber, font)}
           onShareAdmin={() => handleShareWhatsApp(selectedInvoice, 'admin')}
           onShareCustomer={() => handleShareWhatsApp(selectedInvoice, 'customer')}
+          onDelete={() => setDeleteInvoiceTarget(selectedInvoice)}
         />
       )}
 
@@ -441,6 +487,47 @@ export default function PastInvoicesPage() {
           }}
         />
       )}
+
+      {/* ── Delete Invoice Confirmation Modal ─────────────────────── */}
+      {deleteInvoiceTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl border border-red-100">
+            <div className="flex items-center gap-3 text-red-600">
+              <div className="p-2.5 bg-red-50 rounded-xl">
+                <AlertTriangle size={24} />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-gray-900">Delete Past Invoice?</h3>
+                <p className="text-xs text-gray-500 font-mono">Invoice: {deleteInvoiceTarget.invoiceNumber}</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Are you sure you want to delete invoice <strong className="text-gray-900">{deleteInvoiceTarget.invoiceNumber}</strong> (Customer: {deleteInvoiceTarget.customerName}, Total: ₹{deleteInvoiceTarget.grandTotal})?
+              <br /><br />
+              <span className="text-red-700 font-semibold">Important:</span> This will restore inventory stock for all products in this bill, remove associated payment records, and permanently remove the invoice from the system.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setDeleteInvoiceTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteConfirm}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition disabled:opacity-50"
+              >
+                {deleting ? 'Deleting...' : 'Yes, Delete Invoice'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -449,16 +536,20 @@ export default function PastInvoicesPage() {
 
 function InvoiceDetailModal({
   invoice,
+  isAdmin,
   onClose,
   onDownloadPdf,
   onShareAdmin,
   onShareCustomer,
+  onDelete,
 }: {
   invoice: Invoice;
+  isAdmin?: boolean;
   onClose: () => void;
   onDownloadPdf: (font?: string) => void;
   onShareAdmin: () => void;
   onShareCustomer: () => void;
+  onDelete?: () => void;
 }) {
   const [modalFont, setModalFont] = useState<'times' | 'sans' | 'georgia' | 'courier'>('times');
 
@@ -538,7 +629,7 @@ function InvoiceDetailModal({
           </div>
         </div>
 
-        {/* Modal Body / Printable Receipt (Exact Handwritten Diagram Layout) */}
+        {/* Modal Body / Printable Receipt (Exact Layout) */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs font-mono">
           <div
             className={`printable-receipt p-6 border-2 border-dashed border-gray-300 rounded-2xl bg-white text-gray-900 ${
@@ -551,27 +642,27 @@ function InvoiceDetailModal({
                 : 'font-courier'
             } text-xs space-y-4`}
           >
-            {/* Header: Shop Name & Address */}
-            <div className="text-center space-y-1 pb-2 border-b border-gray-200">
-              <div className="text-xl font-bold tracking-tight text-primary">INAAYA ENTERPRISES</div>
-              <div className="text-[11px] text-gray-600">
+            {/* Header: Shop Name followed by Address in next line, both centered */}
+            <div className="text-center space-y-1 pb-2 border-b border-primary/20">
+              <div className="text-xl font-extrabold tracking-tight text-primary">INAAYA ENTERPRISES</div>
+              <div className="text-[11px] text-gray-700 max-w-md mx-auto leading-relaxed">
                 38/185, Pattali Street East , Adivaram , Sivagiripatti , Dindigul , Tamil Nadu - 624601
               </div>
             </div>
 
-            {/* Line 1: Mobile No (Left) | GSTIN (Right) */}
-            <div className="flex justify-between items-center text-[11px] font-semibold">
-              <span>Mobile No : 9597038755 , 7010760392</span>
+            {/* Followed by contact number of owner and GSTIN no */}
+            <div className="flex justify-between items-center text-[11px] font-semibold text-gray-800">
+              <span>Contact No : 9597038755 , 7010760392</span>
               <span>GSTIN : 33BEWPA6233E1ZO</span>
             </div>
 
-            {/* Line 2: Customer Name (Left) | Customer MobileNum (Right) */}
-            <div className="flex justify-between items-center text-[11px] font-bold text-emerald-800">
+            {/* Followed by Customer Name (Left) and Customer Number (Right) below owner num and GSTIN */}
+            <div className="flex justify-between items-center text-[11px] font-bold text-primary">
               <span>Customer Name : {invoice.customerName}</span>
-              <span>Customer MobileNum : +91 {invoice.customerMobile}</span>
+              <span>Customer Number : +91 {invoice.customerMobile}</span>
             </div>
 
-            {/* Line 3: Invoice Number (Left) | Date (Right) */}
+            {/* Invoice Number (Left) | Date (Right) */}
             <div className="flex justify-between items-center text-[10px] text-gray-500 pb-2 border-b border-gray-200">
               <span>Invoice No : {invoice.invoiceNumber}</span>
               <span>
@@ -586,68 +677,56 @@ function InvoiceDetailModal({
               </span>
             </div>
 
-            {/* Table: S.No | Description | GST % | Quantity | Price */}
+            {/* Table: S.No | Description | Price | CGST (2.5%) | SGST (2.5%) | Total Price */}
             <table className="w-full text-left text-[11px]">
               <thead>
-                <tr className="border-b-2 border-gray-300 text-gray-600 uppercase">
-                  <th className="py-1.5 w-10">S.No</th>
-                  <th className="py-1.5">Description</th>
-                  <th className="py-1.5 text-center w-16">GST %</th>
-                  <th className="py-1.5 text-center w-20">Quantity</th>
-                  <th className="py-1.5 text-right w-20">Price</th>
+                <tr className="border-b-2 border-primary/30 text-gray-800 uppercase font-bold text-[10px]">
+                  <th className="py-2 px-1 w-10 text-center">S.No</th>
+                  <th className="py-2 px-2">Description</th>
+                  <th className="py-2 px-2 text-right w-20">Price</th>
+                  <th className="py-2 px-2 text-right w-20">CGST (2.5%)</th>
+                  <th className="py-2 px-2 text-right w-20">SGST (2.5%)</th>
+                  <th className="py-2 px-2 text-right w-24">Total Price</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {invoice.lines.map((l, idx) => (
                   <tr key={idx}>
-                    <td className="py-2 text-gray-500">{idx + 1}</td>
-                    <td className="py-2 font-semibold text-gray-900">{l.productName}</td>
-                    <td className="py-2 text-center text-xs font-semibold text-primary">{l.gstRate}%</td>
-                    <td className="py-2 text-center">
-                      {l.quantity} {l.unit}
+                    <td className="py-2.5 px-1 text-center text-gray-500">{idx + 1}</td>
+                    <td className="py-2.5 px-2 font-semibold text-gray-900">
+                      {l.productName} {l.quantity > 1 ? `(Qty: ${l.quantity})` : ''}
                     </td>
-                    <td className="py-2 text-right font-semibold">₹{Number(l.lineTotal).toFixed(2)}</td>
+                    <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.taxableAmount || l.sellingPrice).toFixed(2)}</td>
+                    <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.cgst || 0).toFixed(2)}</td>
+                    <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.sgst || 0).toFixed(2)}</td>
+                    <td className="py-2.5 px-2 text-right font-bold text-gray-900">₹{Number(l.lineTotal).toFixed(2)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
 
-            {/* Summary Under Table on Right: CGST | SGST | Total */}
-            <div className="pt-2 border-t border-gray-200 flex justify-end">
-              <div className="w-64 space-y-1.5 text-right text-[11px]">
-                <div className="flex justify-between text-gray-600">
-                  <span>Taxable Subtotal:</span>
-                  <span>₹{invoice.subtotalTaxable}</span>
+            {/* Grand Total in Numbers & Words */}
+            <div className="pt-3 border-t-2 border-primary/30 space-y-2">
+              <div className="flex justify-between items-center">
+                <div className="text-[11px] text-gray-600">
+                  <div>Taxable Value: ₹{invoice.subtotalTaxable}</div>
+                  <div>Total Tax: ₹{new Decimal(invoice.totalCgst || '0').plus(invoice.totalSgst || '0').toFixed(2)}</div>
                 </div>
-                <div className="flex justify-between text-gray-600">
-                  <span>Total CGST:</span>
-                  <span>₹{invoice.totalCgst}</span>
+                <div className="text-right">
+                  <div className="text-xs font-semibold text-gray-500">GRAND TOTAL:</div>
+                  <div className="text-xl font-extrabold text-primary">₹{invoice.grandTotal}</div>
                 </div>
-                <div className="flex justify-between text-gray-600">
-                  <span>Total SGST:</span>
-                  <span>₹{invoice.totalSgst}</span>
-                </div>
-                <div className="flex justify-between font-bold text-sm text-gray-900 pt-1 border-t border-gray-300">
-                  <span>Total:</span>
-                  <span className="text-primary font-extrabold text-base">₹{invoice.grandTotal}</span>
-                </div>
-                <div className="flex justify-between text-gray-600 text-[10px]">
-                  <span>Amount Paid:</span>
-                  <span className="text-emerald-700 font-semibold">₹{invoice.amountPaid}</span>
-                </div>
-                {parseFloat(invoice.outstandingAmount) > 0 && (
-                  <div className="flex justify-between text-red-600 font-semibold text-[10px]">
-                    <span>Balance Due:</span>
-                    <span>₹{invoice.outstandingAmount}</span>
-                  </div>
-                )}
+              </div>
+
+              <div className="p-2.5 bg-primary-light rounded-xl text-[11px] font-bold text-primary border border-primary/10">
+                Amount in Words: {numberToIndianWords(invoice.grandTotal)}
               </div>
             </div>
 
             {/* Bottom Appreciation Message */}
             <div className="pt-3 border-t border-gray-200 text-center">
-              <div className="text-[10px] text-gray-600 italic">
-                “Thank you for choosing INAAYA ENTERPRISES! Your support means a lot to us. We look forward to serving you again.”
+              <div className="text-xs font-bold text-primary">
+                “Thank you for buying the goods here. Visit again.”
               </div>
             </div>
           </div>
@@ -655,7 +734,7 @@ function InvoiceDetailModal({
 
         {/* Modal Footer Actions (No-print) */}
         <div className="p-4 border-t border-gray-100 bg-gray-50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 no-print">
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
               onClick={onClose}
               className="px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-200 rounded-xl min-h-touch"
@@ -669,6 +748,16 @@ function InvoiceDetailModal({
               <Printer size={15} />
               <span>Print Receipt</span>
             </button>
+            {isAdmin && onDelete && (
+              <button
+                onClick={onDelete}
+                className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition min-h-touch"
+                title="Delete this invoice"
+              >
+                <Trash2 size={14} />
+                <span>Delete</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">

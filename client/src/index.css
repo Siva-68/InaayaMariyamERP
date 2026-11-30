@@ -2,12 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Brand CSS variables */
+/* Brand CSS variables (Inaaya Enterprises Red-Brown, White & Black) */
 :root {
-  --hm-primary: #2E8B57;
-  --hm-dark: #206B45;
-  --hm-light: #E8F5EC;
-  --hm-bg: #F7FAF7;
+  --hm-primary: #8B1E1E;
+  --hm-dark: #5C1414;
+  --hm-light: #FDF4F4;
+  --hm-bg: #FAF8F7;
 }
 
 /* Smooth scrolling */

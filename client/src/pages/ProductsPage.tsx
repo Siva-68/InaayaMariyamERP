@@ -212,6 +212,8 @@ export default function ProductsPage() {
                   <th className="py-3 px-4 text-center">Stock</th>
                   <th className="py-3 px-4 text-right">Selling Price</th>
                   {canViewCost && <th className="py-3 px-4 text-right">Cost Price</th>}
+                  <th className="py-3 px-4 text-center">GST %</th>
+                  {canViewCost && <th className="py-3 px-4 text-right">Profit (excl. GST)</th>}
                   <th className="py-3 px-4 text-center">Actions</th>
                 </tr>
               </thead>
@@ -270,8 +272,26 @@ export default function ProductsPage() {
                         ₹{parseFloat(product.sellingPrice).toFixed(2)}
                       </td>
                       {canViewCost && (
-                        <td className="py-3.5 px-4 text-right text-xs text-gray-500">
+                        <td className="py-3.5 px-4 text-right text-xs text-gray-500 font-medium">
                           {product.purchasePrice ? `₹${parseFloat(product.purchasePrice).toFixed(2)}` : '—'}
+                        </td>
+                      )}
+                      <td className="py-3.5 px-4 text-center text-xs font-bold text-primary">
+                        {product.gstRate ?? (Number(product.cgstRate || 2.5) + Number(product.sgstRate || 2.5))}%
+                      </td>
+                      {canViewCost && (
+                        <td className="py-3.5 px-4 text-right text-xs font-bold text-emerald-700">
+                          {product.purchasePrice ? (
+                            (() => {
+                              const gst = product.gstRate ?? (Number(product.cgstRate || 2.5) + Number(product.sgstRate || 2.5));
+                              const sp = parseFloat(product.sellingPrice) || 0;
+                              const pp = parseFloat(product.purchasePrice) || 0;
+                              const baseSp = gst > 0 ? sp / (1 + gst / 100) : sp;
+                              const basePp = gst > 0 ? pp / (1 + gst / 100) : pp;
+                              const profit = baseSp - basePp;
+                              return `+₹${profit.toFixed(2)}`;
+                            })()
+                          ) : '—'}
                         </td>
                       )}
                       <td className="py-3.5 px-4 text-center">
@@ -376,6 +396,27 @@ export default function ProductsPage() {
                       </div>
                     )}
                   </div>
+
+                  {(() => {
+                    const cgst = product.cgstRate ?? ((product.gstRate ?? 5) / 2);
+                    const sgst = product.sgstRate ?? ((product.gstRate ?? 5) / 2);
+                    const totalGst = (cgst || 0) + (sgst || 0);
+                    const sell = parseFloat(product.sellingPrice) || 0;
+                    const cost = parseFloat(product.purchasePrice || '0') || 0;
+                    const baseSell = totalGst > 0 ? sell / (1 + totalGst / 100) : sell;
+                    const baseCost = totalGst > 0 ? cost / (1 + totalGst / 100) : cost;
+                    const profit = baseSell - baseCost;
+                    return (
+                      <div className="flex items-center justify-between text-xs bg-red-50/50 border border-primary/10 p-2 rounded-lg">
+                        <span className="text-gray-600 font-medium">GST {totalGst}% ({cgst}% + {sgst}%)</span>
+                        {canViewCost && cost > 0 && (
+                          <span className={`font-bold ${profit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                            Profit (excl. GST): ₹{profit.toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Actions row */}
                   <div className="flex items-center gap-1.5 pt-2 border-t border-gray-50 flex-wrap">
@@ -521,13 +562,26 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
     packType: 'packet',
     netWeight: '250g',
     unitsPerCarton: 1,
-    purchasePrice: '0.00',
-    sellingPrice: '0.00',
+    purchasePrice: '100.00',
+    sellingPrice: '110.00',
+    cgstRate: 2.5,
+    sgstRate: 2.5,
     mrp: '',
     lowStockThreshold: 10,
   });
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Profit calculation without GST:
+  // Taxable Base = Price / (1 + (CGST% + SGST%) / 100)
+  // Profit = Taxable Selling - Taxable Purchase
+  const totalGstRate = (Number(formData.cgstRate) || 0) + (Number(formData.sgstRate) || 0);
+  const sellPrice = parseFloat(formData.sellingPrice) || 0;
+  const buyPrice = parseFloat(formData.purchasePrice) || 0;
+  const baseSell = totalGstRate > 0 ? sellPrice / (1 + totalGstRate / 100) : sellPrice;
+  const baseBuy = totalGstRate > 0 ? buyPrice / (1 + totalGstRate / 100) : buyPrice;
+  const profit = baseSell - baseBuy;
+  const marginPct = baseBuy > 0 ? (profit / baseBuy) * 100 : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -536,8 +590,10 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
     try {
       await productService.createProduct({
         ...formData,
+        cgstRate: Number(formData.cgstRate) || 0,
+        sgstRate: Number(formData.sgstRate) || 0,
+        gstRate: totalGstRate,
         mrp: formData.mrp || null,
-        gstRate: null, // As per invariants: never invent GST rates
       });
       onSuccess();
     } catch (error: unknown) {
@@ -549,15 +605,18 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
         <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-          <h3 className="font-bold text-base text-gray-800">Add New Product</h3>
+          <div>
+            <h3 className="font-bold text-base text-gray-800">Add New Product</h3>
+            <p className="text-xs text-gray-500">Configure product details, GST rates and profit</p>
+          </div>
           <button onClick={onClose} className="p-1 rounded-lg text-gray-400 hover:bg-gray-100">
             <X size={20} />
           </button>
         </div>
 
-        {err && <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl">{err}</div>}
+        {err && <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl font-medium">{err}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-sm">
           <div>
@@ -567,7 +626,7 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
               required
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
+              className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-medium"
               placeholder="e.g. Kaju Burfi 250g"
             />
           </div>
@@ -590,33 +649,85 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
                 value={formData.netWeight}
                 onChange={(e) => setFormData({ ...formData, netWeight: e.target.value })}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
-                placeholder="250g, 1kg..."
+                placeholder="250g, 1kg, 500ml..."
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Selling Price (₹) *</label>
-              <input
-                type="number"
-                step="0.01"
-                required
-                value={formData.sellingPrice}
-                onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Purchase Cost (₹) *</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">
+                Purchasing Price (₹) * <span className="font-normal text-gray-400 text-[10px]">(incl. GST)</span>
+              </label>
               <input
                 type="number"
                 step="0.01"
                 required
                 value={formData.purchasePrice}
                 onChange={(e) => setFormData({ ...formData, purchasePrice: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-semibold"
+                placeholder="100.00"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">
+                Selling Price (₹) * <span className="font-normal text-gray-400 text-[10px]">(incl. GST)</span>
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={formData.sellingPrice}
+                onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-bold text-primary"
+                placeholder="110.00"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">CGST (%) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={formData.cgstRate}
+                onChange={(e) => setFormData({ ...formData, cgstRate: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
+                placeholder="2.5"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">SGST (%) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={formData.sgstRate}
+                onChange={(e) => setFormData({ ...formData, sgstRate: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
+                placeholder="2.5"
+              />
+            </div>
+          </div>
+
+          {/* Live Profit Calculation Box without GST */}
+          <div className="p-3 bg-gradient-to-r from-red-50 to-orange-50 border border-primary/20 rounded-xl space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-gray-700">Profit (Excluding GST):</span>
+              <span className={`text-sm font-extrabold ${profit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                ₹{profit.toFixed(2)} / unit ({marginPct.toFixed(1)}%)
+              </span>
+            </div>
+            <div className="text-[11px] text-gray-600 flex justify-between">
+              <span>Taxable Base Purchase: ₹{baseBuy.toFixed(2)}</span>
+              <span>Taxable Base Selling: ₹{baseSell.toFixed(2)}</span>
+            </div>
+            <div className="text-[10px] text-gray-500 pt-0.5 border-t border-gray-200/60">
+              Total GST: {totalGstRate}% ({formData.cgstRate}% CGST + {formData.sgstRate}% SGST). GST is excluded from profit.
             </div>
           </div>
 
@@ -644,10 +755,6 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
             </div>
           </div>
 
-          <div className="p-3 bg-amber-50 rounded-xl text-amber-800 text-xs leading-relaxed">
-            <strong>GST Rate Notice:</strong> Tax rate will remain unassigned until confirmed by the business accountant.
-          </div>
-
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -659,7 +766,7 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-semibold min-h-touch"
+              className="px-5 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-semibold min-h-touch transition shadow-sm"
             >
               {submitting ? 'Saving...' : 'Save Product'}
             </button>
@@ -687,11 +794,22 @@ function EditProductModal({
     unitsPerCarton: product.unitsPerCarton || 1,
     sellingPrice: product.sellingPrice,
     purchasePrice: product.purchasePrice || '0.00',
+    cgstRate: product.cgstRate ?? ((product.gstRate ?? 5) / 2),
+    sgstRate: product.sgstRate ?? ((product.gstRate ?? 5) / 2),
     lowStockThreshold: product.lowStockThreshold,
     reason: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Profit calculation without GST
+  const totalGstRate = (Number(formData.cgstRate) || 0) + (Number(formData.sgstRate) || 0);
+  const sellPrice = parseFloat(formData.sellingPrice) || 0;
+  const buyPrice = parseFloat(formData.purchasePrice) || 0;
+  const baseSell = totalGstRate > 0 ? sellPrice / (1 + totalGstRate / 100) : sellPrice;
+  const baseBuy = totalGstRate > 0 ? buyPrice / (1 + totalGstRate / 100) : buyPrice;
+  const profit = baseSell - baseBuy;
+  const marginPct = baseBuy > 0 ? (profit / baseBuy) * 100 : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -700,6 +818,9 @@ function EditProductModal({
     try {
       await productService.updateProduct(product._id, {
         ...formData,
+        cgstRate: Number(formData.cgstRate) || 0,
+        sgstRate: Number(formData.sgstRate) || 0,
+        gstRate: totalGstRate,
         reason: formData.reason || 'Product updated via admin panel',
       });
       onSuccess();
@@ -712,7 +833,7 @@ function EditProductModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
         <div className="flex items-center justify-between pb-3 border-b border-gray-100">
           <div>
             <h3 className="font-bold text-base text-gray-800">Edit Product Details</h3>
@@ -723,7 +844,7 @@ function EditProductModal({
           </button>
         </div>
 
-        {err && <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl">{err}</div>}
+        {err && <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl font-medium">{err}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-sm">
           <div>
@@ -761,26 +882,74 @@ function EditProductModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Selling Price (₹) *</label>
-              <input
-                type="number"
-                step="0.01"
-                required
-                value={formData.sellingPrice}
-                onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-semibold text-primary"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Purchase Cost (₹) *</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">
+                Purchase Cost (₹) * <span className="font-normal text-gray-400 text-[10px]">(incl. GST)</span>
+              </label>
               <input
                 type="number"
                 step="0.01"
                 required
                 value={formData.purchasePrice}
                 onChange={(e) => setFormData({ ...formData, purchasePrice: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">
+                Selling Price (₹) * <span className="font-normal text-gray-400 text-[10px]">(incl. GST)</span>
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={formData.sellingPrice}
+                onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary font-bold text-primary"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">CGST (%) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={formData.cgstRate}
+                onChange={(e) => setFormData({ ...formData, cgstRate: parseFloat(e.target.value) || 0 })}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">SGST (%) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={formData.sgstRate}
+                onChange={(e) => setFormData({ ...formData, sgstRate: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          {/* Live Profit Calculation Box without GST */}
+          <div className="p-3 bg-gradient-to-r from-red-50 to-orange-50 border border-primary/20 rounded-xl space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-gray-700">Profit (Excluding GST):</span>
+              <span className={`text-sm font-extrabold ${profit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                ₹{profit.toFixed(2)} / unit ({marginPct.toFixed(1)}%)
+              </span>
+            </div>
+            <div className="text-[11px] text-gray-600 flex justify-between">
+              <span>Taxable Base Purchase: ₹{baseBuy.toFixed(2)}</span>
+              <span>Taxable Base Selling: ₹{baseSell.toFixed(2)}</span>
+            </div>
+            <div className="text-[10px] text-gray-500 pt-0.5 border-t border-gray-200/60">
+              Total GST: {totalGstRate}% ({formData.cgstRate}% CGST + {formData.sgstRate}% SGST). GST is excluded from profit.
             </div>
           </div>
 
@@ -829,7 +998,7 @@ function EditProductModal({
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-semibold min-h-touch"
+              className="px-5 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-semibold min-h-touch transition shadow-sm"
             >
               {submitting ? 'Saving Changes...' : 'Save Changes'}
             </button>

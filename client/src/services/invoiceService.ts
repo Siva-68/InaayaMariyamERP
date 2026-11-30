@@ -54,4 +54,11 @@ export const invoiceService = {
     }
     return res.data.data.invoice;
   },
+
+  async deleteInvoice(id: string): Promise<void> {
+    const res = await api.delete<ApiResponse<{ message: string }>>(`/invoices/${id}`);
+    if (!res.data.success) {
+      throw new Error(res.data.error?.message || 'Failed to delete invoice');
+    }
+  },
 };

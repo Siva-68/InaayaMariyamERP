@@ -8,7 +8,6 @@ import {
   LayoutDashboard,
   Menu,
   X,
-  Leaf,
   LogOut,
   User as UserIcon,
 } from 'lucide-react';
@@ -74,7 +73,7 @@ export default function AppShell() {
         )}
 
         <div className="p-3 border-t border-primary-light text-xs text-gray-400 text-center">
-          HINAYA MARIYAM ERP v0.1
+          INAAYA ENTERPRISES ERP
         </div>
       </aside>
 
@@ -181,8 +180,8 @@ export default function AppShell() {
 function Brand() {
   return (
     <div className="px-5 py-4 border-b border-primary-light">
-      <div className="flex items-center gap-2">
-        <Leaf className="text-primary" size={28} />
+      <div className="flex items-center gap-2.5">
+        <img src="/logo.png" alt="Inaaya Enterprises" className="h-9 w-auto object-contain rounded-md" />
         <div>
           <div className="font-bold text-primary text-base leading-tight">INAAYA ENTERPRISES</div>
           <div className="text-xs text-gray-500 leading-tight">Retail ERP &amp; Billing</div>
@@ -195,7 +194,7 @@ function Brand() {
 function BrandInline() {
   return (
     <div className="flex items-center gap-2">
-      <Leaf className="text-primary" size={22} />
+      <img src="/logo.png" alt="Inaaya Enterprises" className="h-7 w-auto object-contain rounded" />
       <span className="font-bold text-primary text-sm">INAAYA ENTERPRISES</span>
     </div>
   );

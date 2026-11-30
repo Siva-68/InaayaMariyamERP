@@ -79,30 +79,30 @@ export function generateInvoicePdf(
     },
   });
 
-  const primaryColor = '#2E8B57';
-  const darkColor = '#1B5E39';
-  const lightBg = '#F3F9F5';
-  const grayDark = '#1F2937';
+  const primaryColor = '#8B1E1E';
+  const darkColor = '#5C1414';
+  const lightBg = '#FDF4F4';
+  const grayDark = '#1A1A1A';
   const grayLight = '#4B5563';
-  const grayBorder = '#D1D5DB';
+  const grayBorder = '#D6D3D1';
 
   const pageWidth = 595.28;
   const margin = 36;
   const contentWidth = pageWidth - margin * 2;
 
-  // ── Header Top Accent ─────────────────────────────────────
+  // ── Header Top Accent (Red-Brown Palette) ───────────────────
   doc.rect(margin, margin, contentWidth, 4).fill(primaryColor);
 
-  let y = margin + 14;
+  let y = margin + 12;
 
   // Title: TAX INVOICE
   doc
     .font(fonts.bold)
     .fontSize(10)
-    .fillColor(grayLight)
-    .text('TAX INVOICE', margin, y, { align: 'center', width: contentWidth });
+    .fillColor(primaryColor)
+    .text('RETAIL TAX INVOICE', margin, y, { align: 'center', width: contentWidth });
 
-  y += 15;
+  y += 14;
 
   // Shop Name (Centered)
   doc
@@ -111,91 +111,90 @@ export function generateInvoicePdf(
     .fillColor(primaryColor)
     .text(business.name, margin, y, { align: 'center', width: contentWidth });
 
-  y += 28;
+  y += 26;
 
-  // Address (Centered)
+  // Address in the next line (Aligned Center)
   doc
     .font(fonts.regular)
     .fontSize(9)
-    .fillColor(grayLight)
+    .fillColor(grayDark)
     .text(business.address, margin, y, { align: 'center', width: contentWidth });
 
-  y += 18;
+  y += 20;
 
   // Divider
   doc.strokeColor(grayBorder).lineWidth(0.75).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
-  y += 10;
+  y += 8;
 
-  // ── Business & Customer Details ──
-  // Line 1: Mobile No (Left) | GSTIN (Right)
+  // ── Contact Number of Owner & GSTIN No ──
   doc
     .font(fonts.bold)
-    .fontSize(9.5)
+    .fontSize(9)
     .fillColor(grayDark)
-    .text(`Mobile No :  ${business.mobile}`, margin + 4, y);
+    .text(`Contact No :  ${business.mobile}`, margin + 4, y);
 
   doc.text(`GSTIN :  ${business.gstin}`, margin, y, {
     align: 'right',
     width: contentWidth - 4,
   });
 
-  y += 16;
+  y += 15;
 
-  // Line 2: Customer Name (Left) | Customer MobileNum (Right)
+  // ── Customer Name (Left) & Customer Number (Right) ──
   doc
     .font(fonts.bold)
     .fontSize(9.5)
-    .fillColor(darkColor)
+    .fillColor(primaryColor)
     .text(`Customer Name :  ${invoice.customerName}`, margin + 4, y);
 
   doc
     .font(fonts.bold)
     .fontSize(9.5)
-    .fillColor(darkColor)
-    .text(`Customer MobileNum :  +91 ${invoice.customerMobile}`, margin, y, {
+    .fillColor(primaryColor)
+    .text(`Customer Number :  +91 ${invoice.customerMobile}`, margin, y, {
       align: 'right',
       width: contentWidth - 4,
     });
 
-  y += 16;
+  y += 15;
 
-  // Line 3: Invoice No & Date
+  // Invoice Number & Date
   doc
     .font(fonts.regular)
-    .fontSize(9)
+    .fontSize(8.5)
     .fillColor(grayLight)
     .text(`Invoice No :  ${invoice.invoiceNumber}`, margin + 4, y);
 
-  doc.text(`Date & Time :  ${formatIstDateTime(new Date(invoice.invoicedAt))}`, margin, y, {
+  doc.text(`Date :  ${formatIstDateTime(new Date(invoice.invoicedAt))}`, margin, y, {
     align: 'right',
     width: contentWidth - 4,
   });
 
-  y += 18;
+  y += 16;
 
   // Divider above table
-  doc.strokeColor(darkColor).lineWidth(1.2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
+  doc.strokeColor(primaryColor).lineWidth(1.2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
   y += 6;
 
-  // ── Items Table: S.No | Description | Quantity | Price | GST % | Amount ──
+  // ── Items Table: S.No | Description | Price | CGST (2.5%) | SGST (2.5%) | Total Price ──
   const colSno = margin + 4;
-  const colDesc = margin + 34;
-  const colQty = margin + contentWidth - 195;
-  const colPrice = margin + contentWidth - 135;
-  const colGst = margin + contentWidth - 75;
-  const colTotal = margin + contentWidth - 4;
+  const colDesc = margin + 38;
+  const colPrice = margin + 240;
+  const colCgst = margin + 315;
+  const colSgst = margin + 385;
+  const colTotal = margin + 455;
 
   // Table Header Background
   doc.rect(margin, y, contentWidth, 22).fill(lightBg);
 
   const thY = y + 6;
-  doc.font(fonts.bold).fontSize(9).fillColor(darkColor);
-  doc.text('S.No', colSno, thY);
+  doc.font(fonts.bold).fontSize(8.5).fillColor(darkColor);
+  doc.text('S.No', colSno, thY, { width: 30, align: 'center' });
   doc.text('Description', colDesc, thY);
-  doc.text('Qty', colQty, thY, { width: 55, align: 'center' });
-  doc.text('Price (₹)', colPrice, thY, { width: 55, align: 'right' });
-  doc.text('GST %', colGst, thY, { width: 40, align: 'center' });
-  doc.text('Amount (₹)', colTotal - 55, thY, { width: 55, align: 'right' });
+  doc.text('Price (₹)', colPrice, thY, { width: 70, align: 'right' });
+  doc.text('CGST (2.5%)', colCgst, thY, { width: 65, align: 'right' });
+  doc.text('SGST (2.5%)', colSgst, thY, { width: 65, align: 'right' });
+  doc.text('Total Price', colTotal, thY, { width: 65, align: 'right' });
 
   y += 24;
 
@@ -206,19 +205,19 @@ export function generateInvoicePdf(
       doc.rect(margin, y, contentWidth, 20).fill('#FAFAFA');
     }
 
+    const desc = `${line.productName}${line.quantity > 1 ? ` (Qty: ${line.quantity})` : ''}`;
+    const taxablePrice = Number(line.taxableAmount?.toString() || line.sellingPrice?.toString() || 0).toFixed(2);
+    const cgstVal = Number(line.cgst?.toString() || 0).toFixed(2);
+    const sgstVal = Number(line.sgst?.toString() || 0).toFixed(2);
+    const totalVal = Number(line.lineTotal?.toString() || 0).toFixed(2);
+
     doc.font(fonts.regular).fontSize(8.5).fillColor(grayDark);
-    doc.text(String(index + 1), colSno + 2, y + 5);
-    doc.text(line.productName, colDesc, y + 5, { width: 250, ellipsis: true });
-    doc.text(`${line.quantity} ${line.unit || ''}`.trim(), colQty, y + 5, { width: 55, align: 'center' });
-    doc.text(`₹${Number(line.sellingPrice?.toString() || 0).toFixed(2)}`, colPrice, y + 5, {
-      width: 55,
-      align: 'right',
-    });
-    doc.text(`${line.gstRate ?? 5}%`, colGst, y + 5, { width: 40, align: 'center' });
-    doc.text(`₹${Number(line.lineTotal?.toString() || 0).toFixed(2)}`, colTotal - 55, y + 5, {
-      width: 55,
-      align: 'right',
-    });
+    doc.text(String(index + 1), colSno, y + 5, { width: 30, align: 'center' });
+    doc.text(desc, colDesc, y + 5, { width: 195, ellipsis: true });
+    doc.text(`₹${taxablePrice}`, colPrice, y + 5, { width: 70, align: 'right' });
+    doc.text(`₹${cgstVal}`, colCgst, y + 5, { width: 65, align: 'right' });
+    doc.text(`₹${sgstVal}`, colSgst, y + 5, { width: 65, align: 'right' });
+    doc.font(fonts.bold).text(`₹${totalVal}`, colTotal, y + 5, { width: 65, align: 'right' });
 
     y += 20;
   });
@@ -357,11 +356,11 @@ export function generateInvoicePdf(
   // Appreciation Banner
   doc.rect(margin, quoteY + 12, contentWidth, 26).fill(lightBg);
   doc
-    .font(fonts.italic)
-    .fontSize(8.5)
-    .fillColor(grayDark)
+    .font(fonts.bold)
+    .fontSize(9.5)
+    .fillColor(primaryColor)
     .text(
-      `“Thank you for choosing ${business.name}! Your support means a lot to us. We look forward to serving you again.”`,
+      '“Thank you for buying the goods here. Visit again.”',
       margin + 10,
       quoteY + 20,
       { align: 'center', width: contentWidth - 20 }

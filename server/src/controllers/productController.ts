@@ -20,6 +20,8 @@ export const createProductSchema = z.object({
   purchasePrice: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Invalid purchase price format'),
   sellingPrice: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Invalid selling price format'),
   mrp: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Invalid MRP format').nullable().optional(),
+  cgstRate: z.number().min(0).max(100).default(2.5).optional(),
+  sgstRate: z.number().min(0).max(100).default(2.5).optional(),
   gstRate: z.number().min(0).max(100).nullable().optional(),
   stock: z.number().int().min(0).default(0),
   lowStockThreshold: z.number().int().min(0).default(10),
@@ -139,8 +141,15 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       );
     }
 
+    const cgst = data.cgstRate !== undefined && data.cgstRate !== null ? Number(data.cgstRate) : 2.5;
+    const sgst = data.sgstRate !== undefined && data.sgstRate !== null ? Number(data.sgstRate) : 2.5;
+    const totalGst = data.gstRate !== undefined && data.gstRate !== null ? Number(data.gstRate) : (cgst + sgst);
+
     const product = new Product({
       ...data,
+      cgstRate: cgst,
+      sgstRate: sgst,
+      gstRate: totalGst,
       purchasePrice: mongoose.Types.Decimal128.fromString(data.purchasePrice),
       sellingPrice: mongoose.Types.Decimal128.fromString(data.sellingPrice),
       mrp: data.mrp ? mongoose.Types.Decimal128.fromString(data.mrp) : null,
@@ -238,7 +247,17 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     if (updates.netWeight !== undefined) product.netWeight = updates.netWeight;
     if (updates.piecesPerPack !== undefined) product.piecesPerPack = updates.piecesPerPack;
     if (updates.unitsPerCarton !== undefined) product.unitsPerCarton = updates.unitsPerCarton;
-    if (updates.gstRate !== undefined) product.gstRate = updates.gstRate;
+    if (updates.cgstRate !== undefined || updates.sgstRate !== undefined) {
+      const cgst = updates.cgstRate !== undefined ? Number(updates.cgstRate) : (product.cgstRate ?? 2.5);
+      const sgst = updates.sgstRate !== undefined ? Number(updates.sgstRate) : (product.sgstRate ?? 2.5);
+      product.cgstRate = cgst;
+      product.sgstRate = sgst;
+      product.gstRate = cgst + sgst;
+    } else if (updates.gstRate !== undefined) {
+      product.gstRate = updates.gstRate;
+      product.cgstRate = updates.gstRate ? updates.gstRate / 2 : 2.5;
+      product.sgstRate = product.cgstRate;
+    }
     if (updates.lowStockThreshold !== undefined) product.lowStockThreshold = updates.lowStockThreshold;
     if (updates.isActive !== undefined) product.isActive = updates.isActive;
     if (updates.serialNumber !== undefined) product.serialNumber = updates.serialNumber;

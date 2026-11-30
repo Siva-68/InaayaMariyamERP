@@ -102,15 +102,14 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
         return next(createError(`Product "${p.name}" is inactive and cannot be billed`, 422, 'PRODUCT_INACTIVE'));
       }
 
-      // INVARIANT: Do not invent GST rates. If unconfirmed, block finalization.
-      if (p.gstRate === null || p.gstRate === undefined) {
-        return next(
-          createError(
-            `Product "${p.name}" has no confirmed GST rate. Live billing is blocked until an accountant confirms the tax rate.`,
-            422,
-            'GST_NOT_CONFIGURED'
-          )
-        );
+      // Determine effective GST rate (from product.gstRate or sum of cgstRate + sgstRate, default 5%)
+      let effectiveGst = p.gstRate;
+      if (effectiveGst === null || effectiveGst === undefined) {
+        if (p.cgstRate !== undefined && p.cgstRate !== null && p.sgstRate !== undefined && p.sgstRate !== null) {
+          effectiveGst = Number(p.cgstRate) + Number(p.sgstRate);
+        } else {
+          effectiveGst = 5.0; // default 2.5% CGST + 2.5% SGST
+        }
       }
 
       // Revalidate server selling price against client submitted price to prevent client tampering
@@ -140,7 +139,7 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
         product: p,
         quantity: line.quantity,
         unitPrice: serverPrice,
-        gstRate: p.gstRate,
+        gstRate: effectiveGst,
       });
     }
 
@@ -585,6 +584,75 @@ export async function recordAdditionalPayment(req: Request, res: Response, next:
         payment: payment.toJSON(),
         amountPaid: newAmountPaid.toFixed(2),
         outstandingAmount: newOutstanding.toFixed(2),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * DELETE /api/invoices/:id
+ * Admin only: Deletes a past invoice, restores inventory quantities, removes associated payment records, and creates an audit log.
+ */
+export async function deleteInvoice(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const { id } = req.params;
+
+  try {
+    const invoice = await Invoice.findById(id);
+    if (!invoice) {
+      return next(createError('Invoice not found', 404, 'INVOICE_NOT_FOUND'));
+    }
+
+    // 1. Restore product stock for each line item
+    for (const line of invoice.lines || []) {
+      if (line.productId) {
+        await Product.findByIdAndUpdate(line.productId, {
+          $inc: { stock: line.quantity },
+        });
+
+        await StockMovement.create({
+          productId: line.productId,
+          movementType: 'adjustment',
+          quantityDelta: line.quantity,
+          referenceId: invoice._id,
+          referenceType: 'invoice_deletion',
+          reason: `Stock restored upon deletion of invoice ${invoice.invoiceNumber}`,
+          performedBy: req.session.userId,
+        });
+      }
+    }
+
+    // 2. Remove associated payments
+    await Payment.deleteMany({ invoiceId: invoice._id });
+
+    // 3. Remove invoice document
+    await Invoice.findByIdAndDelete(invoice._id);
+
+    // 4. Record audit log
+    await AuditLog.create({
+      actorId: req.session.userId,
+      actorEmail: req.session.email,
+      actorRole: req.session.role,
+      action: 'invoice.deleted',
+      entity: 'invoice',
+      entityId: invoice._id,
+      before: {
+        invoiceNumber: invoice.invoiceNumber,
+        grandTotal: invoice.grandTotal.toString(),
+        customerName: invoice.customerName,
+        customerMobile: invoice.customerMobile,
+      },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+
+    logger.info(`Invoice ${invoice.invoiceNumber} deleted by ${req.session.email}`);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        message: `Invoice ${invoice.invoiceNumber} has been deleted and product stock restored.`,
       },
     });
   } catch (error) {

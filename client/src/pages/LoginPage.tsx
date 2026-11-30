@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Leaf, Lock, Mail, AlertCircle } from 'lucide-react';
+import { Lock, Mail, AlertCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 const loginFormSchema = z.object({
@@ -53,11 +53,13 @@ export default function LoginPage() {
     <div className="min-h-dvh flex items-center justify-center p-4 bg-background">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-primary-light p-6 sm:p-8">
         <div className="flex flex-col items-center mb-8">
-          <div className="w-14 h-14 bg-primary-light rounded-2xl flex items-center justify-center mb-3">
-            <Leaf className="text-primary" size={32} />
-          </div>
-          <h1 className="text-2xl font-bold text-gray-800">INAAYA ENTERPRISES</h1>
-          <p className="text-sm text-gray-500 font-medium">Retail ERP &amp; Billing Management</p>
+          <img
+            src="/logo.png"
+            alt="Inaaya Enterprises"
+            className="h-20 w-auto object-contain rounded-xl shadow-sm mb-3 border border-primary/10 p-1 bg-white"
+          />
+          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">INAAYA ENTERPRISES</h1>
+          <p className="text-sm text-primary font-semibold">Retail ERP &amp; Billing Management</p>
         </div>
 
         {serverError && (

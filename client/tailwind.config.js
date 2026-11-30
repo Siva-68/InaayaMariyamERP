@@ -4,11 +4,11 @@ export default {
   theme: {
     extend: {
       colors: {
-        // HINAYA MARIYAM brand palette
-        primary:   '#2E8B57',
-        'primary-dark':  '#206B45',
-        'primary-light': '#E8F5EC',
-        background: '#F7FAF7',
+        // INAAYA ENTERPRISES red-brown, white, and black theme
+        primary:   '#8B1E1E',
+        'primary-dark':  '#5C1414',
+        'primary-light': '#FDF4F4',
+        background: '#FAF8F7',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'Arial', 'sans-serif'],
