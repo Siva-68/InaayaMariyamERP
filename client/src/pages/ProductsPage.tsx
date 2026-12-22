@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { productService } from '../services/productService';
 import { inventoryService } from '../services/inventoryService';
+import { resolveProductType } from '../utils/discount';
 import type { Product, PriceHistoryItem, StockMovementItem } from '../types/product';
 
 export default function ProductsPage() {
@@ -246,14 +247,14 @@ export default function ProductsPage() {
                         <div className="flex items-center gap-1.5 mb-0.5">
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              (product.productType || product.packType?.toLowerCase()) === 'jar'
+                              resolveProductType(product) === 'jar'
                                 ? 'bg-slate-100 text-slate-700 border border-slate-200'
-                                : (product.productType || product.packType?.toLowerCase()) === 'packet'
+                                : resolveProductType(product) === 'packet'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : 'bg-gray-100 text-gray-600'
                             }`}
                           >
-                            {product.productType || product.packType || 'packet'}
+                            {resolveProductType(product)}
                           </span>
                           <span>{product.netWeight || ''}</span>
                         </div>
@@ -652,7 +653,17 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
                 type="text"
                 required
                 value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                onChange={(e) => {
+                  const cat = e.target.value;
+                  const norm = cat.trim().toLowerCase();
+                  if (norm === 'jar' || norm === 'jars') {
+                    setFormData({ ...formData, category: cat, productType: 'jar', packType: 'jar' });
+                  } else if (norm === 'packet' || norm === 'packets' || norm === 'packer') {
+                    setFormData({ ...formData, category: cat, productType: 'packet', packType: 'packet' });
+                  } else {
+                    setFormData({ ...formData, category: cat });
+                  }
+                }}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
               />
             </div>
@@ -818,8 +829,7 @@ function EditProductModal({
   const [formData, setFormData] = useState({
     name: product.name,
     category: product.category,
-    productType: (product.productType ||
-      (product.packType?.toLowerCase() === 'jar' ? 'jar' : product.packType?.toLowerCase() === 'packet' ? 'packet' : 'other')) as 'packet' | 'jar' | 'other',
+    productType: resolveProductType(product),
     packType: product.packType,
     netWeight: product.netWeight || '',
     unitsPerCarton: product.unitsPerCarton || 1,
@@ -896,7 +906,17 @@ function EditProductModal({
                 type="text"
                 required
                 value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                onChange={(e) => {
+                  const cat = e.target.value;
+                  const norm = cat.trim().toLowerCase();
+                  if (norm === 'jar' || norm === 'jars') {
+                    setFormData({ ...formData, category: cat, productType: 'jar', packType: 'jar' });
+                  } else if (norm === 'packet' || norm === 'packets' || norm === 'packer') {
+                    setFormData({ ...formData, category: cat, productType: 'packet', packType: 'packet' });
+                  } else {
+                    setFormData({ ...formData, category: cat });
+                  }
+                }}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
               />
             </div>

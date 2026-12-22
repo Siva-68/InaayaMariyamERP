@@ -418,6 +418,7 @@ export async function upsertCustomerDiscount(req: Request, res: Response, next: 
       quantity: 1,
       productType: product.productType,
       packType: product.packType,
+      category: product.category,
       discountType,
       discountValue,
     });
@@ -434,10 +435,10 @@ export async function upsertCustomerDiscount(req: Request, res: Response, next: 
     const previousSnapshot =
       existingIdx >= 0
         ? {
-            discountType: customer.defaultDiscounts[existingIdx].discountType,
-            discountValue: customer.defaultDiscounts[existingIdx].discountValue.toString(),
-            finalSellingPrice: customer.defaultDiscounts[existingIdx].finalSellingPrice.toString(),
-          }
+          discountType: customer.defaultDiscounts[existingIdx].discountType,
+          discountValue: customer.defaultDiscounts[existingIdx].discountValue.toString(),
+          finalSellingPrice: customer.defaultDiscounts[existingIdx].finalSellingPrice.toString(),
+        }
         : null;
 
     const entry = {

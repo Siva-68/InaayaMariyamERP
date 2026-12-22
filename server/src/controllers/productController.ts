@@ -150,6 +150,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     const resolvedProductType = resolveProductType({
       productType: data.productType,
       packType: data.packType,
+      category: data.category,
     });
 
     const product = new Product({
@@ -261,7 +262,12 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     if (updates.packType !== undefined) {
       product.packType = updates.packType;
       if (updates.productType === undefined) {
-        product.productType = resolveProductType({ packType: updates.packType });
+        product.productType = resolveProductType({ packType: updates.packType, category: updates.category ?? product.category });
+      }
+    } else if (updates.category !== undefined && updates.productType === undefined) {
+      const catType = resolveProductType({ category: updates.category });
+      if (catType === 'jar' || catType === 'packet') {
+        product.productType = catType;
       }
     }
     if (updates.netWeight !== undefined) product.netWeight = updates.netWeight;

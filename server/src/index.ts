@@ -216,6 +216,39 @@ async function ensureInitialData() {
       ]);
       logger.info('Initialized default catalogue products');
     }
+
+    // Backfill productType for legacy products on existing production/local databases
+    // Ensures JAR/Jar category items are strictly marked 'jar' (no discounts), even if packType defaulted to 'packet'
+    const jarFixResult = await Product.updateMany(
+      {
+        category: { $regex: /^jars?$/i },
+        $or: [
+          { productType: { $exists: false } },
+          { productType: null },
+          { productType: { $ne: 'jar' } },
+        ],
+      },
+      { $set: { productType: 'jar', packType: 'jar' } }
+    );
+    const boxJarFixResult = await Product.updateMany(
+      {
+        $or: [{ productType: { $exists: false } }, { productType: null }],
+        packType: { $regex: /^(jar|bottle|tub|tin|box)$/i },
+      },
+      { $set: { productType: 'jar' } }
+    );
+    const packetFixResult = await Product.updateMany(
+      {
+        $or: [{ productType: { $exists: false } }, { productType: null }],
+      },
+      { $set: { productType: 'packet' } }
+    );
+    const totalMigrated = jarFixResult.modifiedCount + boxJarFixResult.modifiedCount + packetFixResult.modifiedCount;
+    if (totalMigrated > 0) {
+      logger.info(
+        `Backfilled productType on ${totalMigrated} legacy product(s) (jars: ${jarFixResult.modifiedCount + boxJarFixResult.modifiedCount}, packets: ${packetFixResult.modifiedCount})`
+      );
+    }
   } catch (err) {
     logger.warn('Initial data auto-init notice', { error: err });
   }

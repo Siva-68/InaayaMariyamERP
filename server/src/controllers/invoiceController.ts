@@ -301,6 +301,7 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
         quantity: line.quantity,
         productType: prodType,
         packType: p.packType,
+        category: p.category,
         discountType: effectiveDiscountType,
         discountValue: effectiveDiscountValue,
       });

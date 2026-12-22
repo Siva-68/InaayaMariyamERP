@@ -53,7 +53,6 @@ const ProductSchema = new Schema<IProduct>(
     productType: {
       type: String,
       enum: ['packet', 'jar', 'other'],
-      default: 'packet',
       index: true,
     },
     packType: {
@@ -136,8 +135,15 @@ const ProductSchema = new Schema<IProduct>(
         if (r.sellingPrice) r.sellingPrice = r.sellingPrice.toString();
         if (r.mrp) r.mrp = r.mrp.toString();
         if (!r.productType) {
+          const cat = String(r.category || '').trim().toLowerCase();
           const p = String(r.packType || '').trim().toLowerCase();
-          r.productType = p === 'packet' || p === 'pkt' || p === 'pack' ? 'packet' : p === 'jar' ? 'jar' : 'other';
+          if (cat === 'jar' || cat === 'jars' || p === 'jar' || p === 'bottle' || p === 'tub' || p === 'tin' || p === 'box') {
+            r.productType = 'jar';
+          } else if (cat === 'packet' || cat === 'packets' || cat === 'packer' || p === 'packet' || p === 'pkt' || p === 'pack') {
+            r.productType = 'packet';
+          } else {
+            r.productType = 'other';
+          }
         }
         delete r.__v;
         return r;

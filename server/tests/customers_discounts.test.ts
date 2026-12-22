@@ -21,11 +21,17 @@ describe('Customer Management & Packet-Only Discount Engine', () => {
       expect(isPacketProduct({ productType: 'jar', packType: 'packet' })).toBe(false);
     });
 
-    it('falls back cleanly to packType for legacy products without productType', () => {
+    it('falls back cleanly to category (JAR/Jar/PACKET/PACKER) and packType for legacy products', () => {
       expect(resolveProductType({ packType: 'packet' })).toBe('packet');
       expect(resolveProductType({ packType: 'jar' })).toBe('jar');
-      expect(isPacketProduct({ packType: 'packet' })).toBe(true);
-      expect(isPacketProduct({ packType: 'jar' })).toBe(false);
+      expect(resolveProductType({ category: 'JAR', packType: 'packet' })).toBe('jar');
+      expect(resolveProductType({ category: 'Jar', packType: 'packet' })).toBe('jar');
+      expect(resolveProductType({ category: 'PACKET', packType: 'packet' })).toBe('packet');
+      expect(resolveProductType({ category: 'PACKER', packType: 'packet' })).toBe('packet');
+      expect(isPacketProduct({ category: 'JAR', packType: 'packet' })).toBe(false);
+      expect(isPacketProduct({ category: 'Jar', packType: 'packet' })).toBe(false);
+      expect(isPacketProduct({ category: 'PACKET', packType: 'packet' })).toBe(true);
+      expect(isPacketProduct({ category: 'PACKER', packType: 'packet' })).toBe(true);
     });
   });
 

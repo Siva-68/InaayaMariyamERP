@@ -9,31 +9,34 @@ export type DiscountType = 'none' | SavedDiscountType;
 export interface ProductLike {
   productType?: ProductType | string | null;
   packType?: string | null;
+  category?: string | null;
 }
 
 /**
  * Determines if a product is a packet item eligible for discounts.
- * IMPORTANT: Never relies on product.name. Uses structured productType / packType only.
+ * IMPORTANT: Never relies on product.name. Uses structured productType, category, and packType only.
  */
 export function isPacketProduct(product: ProductLike): boolean {
-  if (product.productType) {
-    return product.productType.toString().trim().toLowerCase() === 'packet';
-  }
-  const normalizedPack = (product.packType || '').trim().toLowerCase();
-  return normalizedPack === 'packet' || normalizedPack === 'pkt' || normalizedPack === 'pack';
+  return resolveProductType(product) === 'packet';
 }
 
 /**
- * Normalizes productType from explicit value or legacy packType.
+ * Normalizes productType from explicit stored field, structured category, or legacy packType.
+ * Never inspects product.name.
+ * Handles real-world legacy categories like "JAR", "Jar", "PACKET", "PACKER".
  */
 export function resolveProductType(product: ProductLike): ProductType {
   if (product.productType) {
     const t = product.productType.toString().trim().toLowerCase();
     if (t === 'packet' || t === 'jar' || t === 'other') return t;
   }
+  const cat = (product.category || '').trim().toLowerCase();
+  if (cat === 'jar' || cat === 'jars') return 'jar';
+  if (cat === 'packet' || cat === 'packets' || cat === 'packer') return 'packet';
+
   const p = (product.packType || '').trim().toLowerCase();
-  if (p === 'packet' || p === 'pkt' || p === 'pack') return 'packet';
   if (p === 'jar' || p === 'bottle' || p === 'tub' || p === 'tin' || p === 'box') return 'jar';
+  if (p === 'packet' || p === 'pkt' || p === 'pack') return 'packet';
   return 'other';
 }
 
@@ -42,6 +45,7 @@ export interface DiscountCalculationInput {
   quantity: number;
   productType?: ProductType | string | null;
   packType?: string | null;
+  category?: string | null;
   discountType?: DiscountType;
   discountValue?: string | number | null;
 }
@@ -103,6 +107,7 @@ export function calculateLineDiscount(
   const eligible = isPacketProduct({
     productType: input.productType,
     packType: input.packType,
+    category: input.category,
   });
 
   const requestedType: DiscountType = input.discountType || 'none';

@@ -4,22 +4,30 @@ import type { DiscountType } from '../types/customer';
 export const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 export const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
-export function isPacketProduct(product: { productType?: string | null; packType?: string | null }): boolean {
-  if (product.productType) {
-    return product.productType.trim().toLowerCase() === 'packet';
-  }
-  const p = (product.packType || '').trim().toLowerCase();
-  return p === 'packet' || p === 'pkt' || p === 'pack';
+export function isPacketProduct(product: {
+  productType?: string | null;
+  packType?: string | null;
+  category?: string | null;
+}): boolean {
+  return resolveProductType(product) === 'packet';
 }
 
-export function resolveProductType(product: { productType?: string | null; packType?: string | null }): 'packet' | 'jar' | 'other' {
+export function resolveProductType(product: {
+  productType?: string | null;
+  packType?: string | null;
+  category?: string | null;
+}): 'packet' | 'jar' | 'other' {
   if (product.productType) {
     const t = product.productType.trim().toLowerCase();
     if (t === 'packet' || t === 'jar' || t === 'other') return t;
   }
+  const cat = (product.category || '').trim().toLowerCase();
+  if (cat === 'jar' || cat === 'jars') return 'jar';
+  if (cat === 'packet' || cat === 'packets' || cat === 'packer') return 'packet';
+
   const p = (product.packType || '').trim().toLowerCase();
-  if (p === 'packet' || p === 'pkt' || p === 'pack') return 'packet';
   if (p === 'jar' || p === 'bottle' || p === 'tub' || p === 'tin' || p === 'box') return 'jar';
+  if (p === 'packet' || p === 'pkt' || p === 'pack') return 'packet';
   return 'other';
 }
 
