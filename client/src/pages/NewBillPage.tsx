@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Receipt,
   Search,
@@ -43,7 +44,11 @@ import type { Customer, CustomerType, DiscountType } from '../types/customer';
 
 export default function NewBillPage() {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const isAdmin = user?.role === 'admin';
+  const rebillHandledRef = useRef(false);
+  const [deletingCompleted, setDeletingCompleted] = useState(false);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -91,6 +96,80 @@ export default function NewBillPage() {
       .then((data) => setProducts(data.products.filter((p) => p.isActive)))
       .catch((err) => console.error('Failed to load products', err));
   }, []);
+
+  // Pre-load customer & items when arriving from "Delete & Edit Items" on Past Invoices
+  useEffect(() => {
+    const state = location.state as {
+      rebill?: {
+        customerId?: string | null;
+        customerName: string;
+        customerMobile: string;
+        customerAddress?: string;
+        customerGstNumber?: string;
+        lines: Array<{
+          productId: string;
+          quantity: number;
+          discountType?: DiscountType;
+          discountValue?: string;
+        }>;
+        deletedInvoiceNumber?: string;
+      };
+    } | null;
+
+    if (!state?.rebill || products.length === 0 || rebillHandledRef.current) return;
+    rebillHandledRef.current = true;
+    const rb = state.rebill;
+
+    setCustomerName(rb.customerName);
+    setCustomerMobile(rb.customerMobile);
+    setCustomerAddress(rb.customerAddress || '');
+    setCustomerGstNumber(rb.customerGstNumber || '');
+    setCustomerNotice({
+      type: 'ok',
+      text: `Deleted ${rb.deletedInvoiceNumber || 'previous bill'} and restored stock. Edit/add items below and finalize the new bill.`,
+    });
+
+    if (rb.customerMobile) {
+      customerService
+        .lookupByMobile(rb.customerMobile)
+        .then((c) => {
+          if (c) setSelectedCustomer(c);
+        })
+        .catch(() => {});
+    }
+
+    const restoredCart: CartItem[] = [];
+    for (const line of rb.lines) {
+      const p = products.find((prod) => prod._id === line.productId);
+      if (!p) continue;
+      const prodType = resolveProductType(p);
+      const isPkt = prodType === 'packet';
+      const discType: DiscountType = isPkt && line.discountType ? line.discountType : 'none';
+      const discVal = isPkt && line.discountValue ? String(line.discountValue) : '0';
+      const prev = computeDiscountPreview(p.sellingPrice, line.quantity, discType, discVal);
+      restoredCart.push({
+        productId: p._id,
+        name: p.name,
+        productType: prodType,
+        unit: p.packType || prodType,
+        originalPrice: p.sellingPrice,
+        sellingPrice: prev.valid ? prev.finalUnitPrice : p.sellingPrice,
+        discountType: discType,
+        discountValue: discVal,
+        discountSource: discType !== 'none' && Number(discVal) > 0 ? 'override' : 'none',
+        saveAsDefault: false,
+        gstRate:
+          p.gstRate !== null && p.gstRate !== undefined
+            ? p.gstRate
+            : (p.cgstRate ?? 2.5) + (p.sgstRate ?? 2.5),
+        quantity: line.quantity,
+        availableStock: p.stock,
+      });
+    }
+    setCart(restoredCart);
+    // Clear navigation state so refreshing won't re-trigger
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate, products]);
 
   // Close autocomplete dropdown on outside click
   useEffect(() => {
@@ -618,6 +697,42 @@ export default function NewBillPage() {
     if (!completedInvoice) return;
     const pdfFont = billFontStyle === 'courier' ? 'courier' : billFontStyle === 'sans' ? 'helvetica' : 'times';
     window.open(`/api/invoices/${completedInvoice._id}/pdf?font=${pdfFont}`, '_blank');
+  };
+
+  const handleDeleteAndEditCompleted = async () => {
+    if (!completedInvoice) return;
+    const confirmed = window.confirm(
+      `Delete bill ${completedInvoice.invoiceNumber} and restore all product quantities to stock so you can edit/add items?`
+    );
+    if (!confirmed) return;
+
+    setDeletingCompleted(true);
+    setErrorMessage(null);
+    try {
+      await invoiceService.deleteInvoice(completedInvoice._id, 'Deleted immediately to edit/add items');
+      const refreshed = await productService.listProducts({ limit: 100 });
+      const activeProds = refreshed.products.filter((p) => p.isActive);
+      setProducts(activeProds);
+      setCart((prev) =>
+        prev.map((item) => {
+          const fresh = activeProds.find((p) => p._id === item.productId);
+          return fresh ? { ...item, availableStock: fresh.stock } : item;
+        })
+      );
+      if (customerMobile) {
+        const cust = await customerService.lookupByMobile(customerMobile).catch(() => null);
+        if (cust) setSelectedCustomer(cust);
+      }
+      setCustomerNotice({
+        type: 'ok',
+        text: `Deleted ${completedInvoice.invoiceNumber}, restored stock, and rolled back customer totals. Modify items and finalize again.`,
+      });
+      setCompletedInvoice(null);
+    } catch (err: unknown) {
+      setErrorMessage((err as Error).message || 'Failed to delete bill');
+    } finally {
+      setDeletingCompleted(false);
+    }
   };
 
   return (
@@ -1607,6 +1722,22 @@ export default function NewBillPage() {
                   Start New Bill
                 </button>
               </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={deletingCompleted}
+                  onClick={handleDeleteAndEditCompleted}
+                  className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                >
+                  <Trash2 size={14} />
+                  <span>
+                    {deletingCompleted
+                      ? 'Deleting Bill & Restoring Stock...'
+                      : 'Delete This Bill & Edit / Add Items (Restores Stock)'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

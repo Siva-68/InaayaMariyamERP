@@ -911,69 +911,177 @@ export async function recordAdditionalPayment(req: Request, res: Response, next:
 
 /**
  * DELETE /api/invoices/:id
- * Admin only: Deletes a past invoice, restores inventory quantities, removes associated payment records, and creates an audit log.
+ * Admin only: Atomically deletes a past bill, restores product stock quantities,
+ * records proper StockMovements, deletes associated payments, rolls back customer
+ * billing totals / last invoice metadata, and records an AuditLog entry.
  */
 export async function deleteInvoice(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const { id } = req.params;
+  const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const reasonInput =
+    (typeof req.body?.reason === 'string' && req.body.reason.trim()) ||
+    (typeof req.query?.reason === 'string' && req.query.reason.trim()) ||
+    'Bill deleted by admin (items changed / cancelled)';
+
+  if (!rawId || !mongoose.Types.ObjectId.isValid(rawId)) {
+    return next(createError('Invalid invoice ID', 400, 'INVALID_ID'));
+  }
+
+  const replicaSet = isReplicaSetCapable();
+  const session = replicaSet ? await mongoose.startSession() : null;
 
   try {
-    const invoice = await Invoice.findById(id);
+    if (session) {
+      session.startTransaction();
+    }
+
+    const invoice = await Invoice.findById(rawId).session(session || null);
     if (!invoice) {
+      if (session) await session.abortTransaction();
       return next(createError('Invoice not found', 404, 'INVOICE_NOT_FOUND'));
     }
 
-    // 1. Restore product stock for each line item
-    for (const line of invoice.lines || []) {
-      if (line.productId) {
-        await Product.findByIdAndUpdate(line.productId, {
-          $inc: { stock: line.quantity },
-        });
+    const restoredItems: Array<{ productId: string; productName: string; quantityRestored: number; stockAfter: number }> = [];
 
-        await StockMovement.create({
-          productId: line.productId,
-          movementType: 'adjustment',
-          quantityDelta: line.quantity,
-          referenceId: invoice._id,
-          referenceType: 'invoice_deletion',
-          reason: `Stock restored upon deletion of invoice ${invoice.invoiceNumber}`,
-          performedBy: req.session.userId,
-        });
+    // 1. Restore product stock for each line item and write valid StockMovement records
+    for (const line of invoice.lines || []) {
+      if (line.productId && line.quantity > 0) {
+        const updatedProduct = await Product.findByIdAndUpdate(
+          line.productId,
+          { $inc: { stock: line.quantity } },
+          { new: true, session: session || undefined }
+        );
+
+        if (updatedProduct) {
+          const stockAfter = updatedProduct.stock;
+          const stockBefore = Math.max(0, stockAfter - line.quantity);
+
+          await StockMovement.create(
+            [
+              {
+                productId: updatedProduct._id,
+                productName: line.productName || updatedProduct.name,
+                movementType: 'adjustment',
+                delta: line.quantity,
+                stockBefore,
+                stockAfter,
+                referenceType: 'invoice_deletion',
+                referenceId: invoice._id,
+                reason: `Stock restored: deleted invoice ${invoice.invoiceNumber} (${reasonInput})`,
+                performedBy: req.session.userId,
+              },
+            ],
+            session ? { session } : {}
+          );
+
+          restoredItems.push({
+            productId: updatedProduct._id.toString(),
+            productName: line.productName || updatedProduct.name,
+            quantityRestored: line.quantity,
+            stockAfter,
+          });
+        }
       }
     }
 
-    // 2. Remove associated payments
-    await Payment.deleteMany({ invoiceId: invoice._id });
+    // 2. Remove associated payment records
+    const deletedPayments = await Payment.deleteMany(
+      { invoiceId: invoice._id },
+      session ? { session } : {}
+    );
 
     // 3. Remove invoice document
-    await Invoice.findByIdAndDelete(invoice._id);
+    await Invoice.findByIdAndDelete(invoice._id, session ? { session } : {});
 
-    // 4. Record audit log
-    await AuditLog.create({
-      actorId: req.session.userId,
-      actorEmail: req.session.email,
-      actorRole: req.session.role,
-      action: 'invoice.deleted',
-      entity: 'invoice',
-      entityId: invoice._id,
-      before: {
-        invoiceNumber: invoice.invoiceNumber,
-        grandTotal: invoice.grandTotal.toString(),
-        customerName: invoice.customerName,
-        customerMobile: invoice.customerMobile,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent'),
-    });
+    // 4. Roll back customer billing totals & last invoice metadata in 'customers' collection
+    const customerQuery = invoice.customerId
+      ? { _id: invoice.customerId }
+      : { mobile: invoice.customerMobile };
+    const customerDoc = await Customer.findOne(customerQuery).session(session || null);
+    let customerUpdated = false;
 
-    logger.info(`Invoice ${invoice.invoiceNumber} deleted by ${req.session.email}`);
+    if (customerDoc) {
+      const invTotal = new Decimal(invoice.grandTotal?.toString() || '0.00');
+      const currentTotal = new Decimal(customerDoc.totalPurchaseAmount?.toString() || '0.00');
+      const nextTotal = currentTotal.minus(invTotal);
+      customerDoc.totalPurchaseAmount = mongoose.Types.Decimal128.fromString(
+        nextTotal.greaterThan(0) ? nextTotal.toFixed(2) : '0.00'
+      );
+      customerDoc.totalInvoicesCount = Math.max(0, (customerDoc.totalInvoicesCount || 0) - 1);
+
+      // Recompute latest remaining invoice for this customer
+      const latestRemaining = await Invoice.findOne({
+        $or: [{ customerId: customerDoc._id }, { customerMobile: customerDoc.mobile }],
+      })
+        .sort({ invoicedAt: -1 })
+        .session(session || null);
+
+      if (latestRemaining) {
+        customerDoc.lastInvoiceNumber = latestRemaining.invoiceNumber;
+        customerDoc.lastPurchaseDate = latestRemaining.invoicedAt;
+      } else {
+        customerDoc.lastInvoiceNumber = '';
+      }
+
+      await customerDoc.save(session ? { session } : undefined);
+      customerUpdated = true;
+    }
+
+    // 5. Record immutable AuditLog entry
+    await AuditLog.create(
+      [
+        {
+          actorId: req.session.userId,
+          actorEmail: req.session.email,
+          actorRole: req.session.role,
+          action: 'invoice.deleted',
+          entity: 'invoice',
+          entityId: invoice._id,
+          before: {
+            invoiceNumber: invoice.invoiceNumber,
+            grandTotal: invoice.grandTotal.toString(),
+            customerName: invoice.customerName,
+            customerMobile: invoice.customerMobile,
+            linesCount: invoice.lines?.length || 0,
+            restoredItems,
+            paymentsDeleted: deletedPayments.deletedCount || 0,
+            customerUpdated,
+          },
+          after: {
+            reason: reasonInput,
+          },
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+        },
+      ],
+      session ? { session } : {}
+    );
+
+    if (session) {
+      await session.commitTransaction();
+    }
+
+    logger.info(
+      `Invoice ${invoice.invoiceNumber} deleted by ${req.session.email} | Restored ${restoredItems.length} product line(s) | Payments removed: ${deletedPayments.deletedCount || 0} | Customer updated: ${customerUpdated}`
+    );
 
     res.status(200).json({
       success: true,
       data: {
-        message: `Invoice ${invoice.invoiceNumber} has been deleted and product stock restored.`,
+        message: `Invoice ${invoice.invoiceNumber} deleted. Product stock restored and customer billing totals updated.`,
+        invoiceNumber: invoice.invoiceNumber,
+        restoredItems,
+        paymentsDeleted: deletedPayments.deletedCount || 0,
+        customerUpdated,
       },
     });
   } catch (error) {
+    if (session) {
+      await session.abortTransaction();
+    }
     next(error);
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 }

@@ -1,7 +1,7 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
 export type MovementType = 'sale' | 'stock_in' | 'adjustment' | 'opening';
-export type ReferenceType = 'invoice' | 'purchase_entry' | 'manual_adjustment' | null;
+export type ReferenceType = 'invoice' | 'invoice_deletion' | 'purchase_entry' | 'manual_adjustment' | null;
 
 export interface IStockMovement extends Document {
   productId: mongoose.Types.ObjectId;
@@ -50,7 +50,7 @@ const StockMovementSchema = new Schema<IStockMovement>(
     },
     referenceType: {
       type: String,
-      enum: ['invoice', 'purchase_entry', 'manual_adjustment', null],
+      enum: ['invoice', 'invoice_deletion', 'purchase_entry', 'manual_adjustment', null],
       default: null,
     },
     referenceId: {

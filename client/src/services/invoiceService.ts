@@ -64,10 +64,15 @@ export const invoiceService = {
     return res.data.data.invoice;
   },
 
-  async deleteInvoice(id: string): Promise<void> {
-    const res = await api.delete<ApiResponse<{ message: string }>>(`/invoices/${id}`);
-    if (!res.data.success) {
+  async deleteInvoice(id: string, reason?: string): Promise<{ message: string; restoredItems?: Array<{ productName: string; quantityRestored: number }> }> {
+    const res = await api.delete<
+      ApiResponse<{ message: string; restoredItems?: Array<{ productName: string; quantityRestored: number }> }>
+    >(`/invoices/${id}`, {
+      data: reason ? { reason } : undefined,
+    });
+    if (!res.data.success || !res.data.data) {
       throw new Error(res.data.error?.message || 'Failed to delete invoice');
     }
+    return res.data.data;
   },
 };

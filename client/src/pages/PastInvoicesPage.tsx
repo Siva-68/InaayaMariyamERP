@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
   Search,
@@ -28,6 +29,7 @@ import type { Invoice } from '../types/invoice';
 
 export default function PastInvoicesPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const isAdmin = user?.role === 'admin';
 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -44,7 +46,9 @@ export default function PastInvoicesPage() {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [paymentTargetInvoice, setPaymentTargetInvoice] = useState<Invoice | null>(null);
   const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<Invoice | null>(null);
+  const [deleteReason, setDeleteReason] = useState<string>('');
   const [deleting, setDeleting] = useState<boolean>(false);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // Fetch invoices
   const fetchInvoices = useCallback(async () => {
@@ -123,15 +127,49 @@ export default function PastInvoicesPage() {
     window.open(waUrl, '_blank');
   };
 
-  const handleDeleteConfirm = async () => {
+  const handleDeleteConfirm = async (rebillAfterDelete = false) => {
     if (!deleteInvoiceTarget) return;
+    const target = deleteInvoiceTarget;
     setDeleting(true);
+    setError(null);
+    setSuccessNotice(null);
     try {
-      await invoiceService.deleteInvoice(deleteInvoiceTarget._id);
+      const reasonText =
+        deleteReason.trim() ||
+        (rebillAfterDelete ? 'Deleted to modify / add items and re-bill' : 'Deleted by admin');
+      const result = await invoiceService.deleteInvoice(target._id, reasonText);
       setDeleteInvoiceTarget(null);
-      if (selectedInvoice?._id === deleteInvoiceTarget._id) {
+      setDeleteReason('');
+      if (selectedInvoice?._id === target._id) {
         setSelectedInvoice(null);
       }
+
+      if (rebillAfterDelete) {
+        navigate('/bill/new', {
+          state: {
+            rebill: {
+              customerId: target.customerId || null,
+              customerName: target.customerName,
+              customerMobile: target.customerMobile,
+              customerAddress: target.customerAddress || '',
+              customerGstNumber: target.customerGstNumber || '',
+              lines: target.lines.map((l) => ({
+                productId: l.productId,
+                quantity: l.quantity,
+                discountType: l.discountType || 'none',
+                discountValue: l.discountValue || '0',
+              })),
+              deletedInvoiceNumber: target.invoiceNumber,
+            },
+          },
+        });
+        return;
+      }
+
+      setSuccessNotice(
+        result.message ||
+          `Invoice ${target.invoiceNumber} deleted. Product stock restored and customer billing updated.`
+      );
       fetchInvoices();
     } catch (err: unknown) {
       setError((err as Error).message || 'Failed to delete invoice');
@@ -245,6 +283,18 @@ export default function PastInvoicesPage() {
           </div>
         </div>
       </div>
+
+      {successNotice && (
+        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-sm flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={18} className="shrink-0" />
+            <span>{successNotice}</span>
+          </div>
+          <button onClick={() => setSuccessNotice(null)} className="text-xs font-bold underline">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-center justify-between">
@@ -502,27 +552,68 @@ export default function PastInvoicesPage() {
               </div>
             </div>
 
-            <p className="text-xs text-gray-600 leading-relaxed">
-              Are you sure you want to delete invoice <strong className="text-gray-900">{deleteInvoiceTarget.invoiceNumber}</strong> (Customer: {deleteInvoiceTarget.customerName}, Total: ₹{deleteInvoiceTarget.grandTotal})?
-              <br /><br />
-              <span className="text-red-700 font-semibold">Important:</span> This will restore inventory stock for all products in this bill, remove associated payment records, and permanently remove the invoice from the system.
-            </p>
+            <div className="space-y-3 text-xs text-gray-600 leading-relaxed">
+              <p>
+                Delete bill <strong className="text-gray-900">{deleteInvoiceTarget.invoiceNumber}</strong>{' '}
+                (Customer: <strong>{deleteInvoiceTarget.customerName}</strong>, Total:{' '}
+                <strong>₹{deleteInvoiceTarget.grandTotal}</strong>)?
+              </p>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 space-y-1">
+                <div className="font-bold">Stock to be restored to database:</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {deleteInvoiceTarget.lines.map((l, idx) => (
+                    <li key={idx}>
+                      {l.productName}: <strong>+{l.quantity}</strong> unit(s)
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="text-[11px] text-red-700 font-semibold">
+                This will delete the bill &amp; payment records, add all product quantities back to stock, and subtract ₹{deleteInvoiceTarget.grandTotal} from the customer&apos;s billing totals.
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Reason (optional)
+                </label>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g. Customer wants to add/change items"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-gray-100">
               <button
                 type="button"
-                onClick={() => setDeleteInvoiceTarget(null)}
-                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition"
+                onClick={() => {
+                  setDeleteInvoiceTarget(null);
+                  setDeleteReason('');
+                }}
+                className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition min-h-touch"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={handleDeleteConfirm}
+                onClick={() => handleDeleteConfirm(true)}
                 disabled={deleting}
-                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-dark rounded-xl shadow-sm transition disabled:opacity-50 min-h-touch"
               >
-                {deleting ? 'Deleting...' : 'Yes, Delete Invoice'}
+                {deleting ? 'Processing...' : 'Delete & Edit Items'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteConfirm(false)}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition disabled:opacity-50 min-h-touch"
+              >
+                {deleting ? 'Deleting...' : 'Delete Bill Only'}
               </button>
             </div>
           </div>

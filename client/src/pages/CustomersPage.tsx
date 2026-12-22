@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { customerService } from '../services/customerService';
 import { productService } from '../services/productService';
+import { invoiceService } from '../services/invoiceService';
 import { useAuth } from '../contexts/AuthContext';
 import {
   INDIAN_MOBILE_REGEX,
@@ -610,6 +611,7 @@ function CustomerDetailsModal({
   const [discountValue, setDiscountValue] = useState('');
   const [reason, setReason] = useState('');
   const [savingDiscount, setSavingDiscount] = useState(false);
+  const [deletingInvoiceId, setDeletingInvoiceId] = useState<string | null>(null);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -685,6 +687,26 @@ function CustomerDetailsModal({
     setSelectedProductId(productId);
     setDiscountType(type);
     setDiscountValue(value);
+  };
+
+  const handleDeleteCustomerInvoice = async (inv: Invoice) => {
+    const confirmed = window.confirm(
+      `Delete bill ${inv.invoiceNumber} (₹${Number(inv.grandTotal).toFixed(2)})?\n\nThis will permanently delete the bill, restore product stock to the database, remove payment records, and update this customer's billing totals.`
+    );
+    if (!confirmed) return;
+
+    setDeletingInvoiceId(inv._id);
+    setFeedback(null);
+    try {
+      const res = await invoiceService.deleteInvoice(inv._id, 'Deleted from customer billing history');
+      setFeedback({ type: 'ok', text: res.message || `Deleted bill ${inv.invoiceNumber} and restored stock.` });
+      await loadDetails();
+      onCustomerUpdated();
+    } catch (err: unknown) {
+      setFeedback({ type: 'err', text: (err as Error).message || 'Failed to delete bill' });
+    } finally {
+      setDeletingInvoiceId(null);
+    }
   };
 
   return (
@@ -996,6 +1018,16 @@ function CustomerDetailsModal({
                       >
                         <Download size={16} />
                       </button>
+                      {isAdmin && (
+                        <button
+                          onClick={() => handleDeleteCustomerInvoice(inv)}
+                          disabled={deletingInvoiceId === inv._id}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                          title="Delete Bill & Restore Stock"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
