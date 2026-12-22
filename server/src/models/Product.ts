@@ -5,6 +5,7 @@ export interface IProduct extends Document {
   category: string;
   sapCode?: string | null;
   barcode?: string | null;
+  productType: 'packet' | 'jar' | 'other';
   packType: string;
   netWeight?: string | null;
   piecesPerPack?: number | null;
@@ -48,6 +49,12 @@ const ProductSchema = new Schema<IProduct>(
       default: null,
       trim: true,
       sparse: true,
+    },
+    productType: {
+      type: String,
+      enum: ['packet', 'jar', 'other'],
+      default: 'packet',
+      index: true,
     },
     packType: {
       type: String,
@@ -128,6 +135,10 @@ const ProductSchema = new Schema<IProduct>(
         if (r.purchasePrice) r.purchasePrice = r.purchasePrice.toString();
         if (r.sellingPrice) r.sellingPrice = r.sellingPrice.toString();
         if (r.mrp) r.mrp = r.mrp.toString();
+        if (!r.productType) {
+          const p = String(r.packType || '').trim().toLowerCase();
+          r.productType = p === 'packet' || p === 'pkt' || p === 'pack' ? 'packet' : p === 'jar' ? 'jar' : 'other';
+        }
         delete r.__v;
         return r;
       },

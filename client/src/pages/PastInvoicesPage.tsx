@@ -662,6 +662,13 @@ function InvoiceDetailModal({
               <span>Customer Number : +91 {invoice.customerMobile}</span>
             </div>
 
+            {(invoice.customerAddress || invoice.customerGstNumber) && (
+              <div className="flex justify-between items-center text-[10px] text-gray-600 gap-2">
+                <span>{invoice.customerAddress ? `Address : ${invoice.customerAddress}` : ''}</span>
+                <span className="font-mono">{invoice.customerGstNumber ? `GSTIN : ${invoice.customerGstNumber}` : ''}</span>
+              </div>
+            )}
+
             {/* Invoice Number (Left) | Date (Right) */}
             <div className="flex justify-between items-center text-[10px] text-gray-500 pb-2 border-b border-gray-200">
               <span>Invoice No : {invoice.invoiceNumber}</span>
@@ -694,7 +701,14 @@ function InvoiceDetailModal({
                   <tr key={idx}>
                     <td className="py-2.5 px-1 text-center text-gray-500">{idx + 1}</td>
                     <td className="py-2.5 px-2 font-semibold text-gray-900">
-                      {l.productName} {l.quantity > 1 ? `(Qty: ${l.quantity})` : ''}
+                      <div>
+                        {l.productName} {l.quantity > 1 ? `(Qty: ${l.quantity})` : ''}
+                      </div>
+                      {Number(l.discountAmount || 0) > 0 && (
+                        <div className="text-[10px] font-normal text-emerald-700">
+                          Normal ₹{Number(l.originalPrice || l.sellingPrice).toFixed(2)} → ₹{l.sellingPrice} (Saved ₹{Number(l.discountAmount).toFixed(2)})
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.taxableAmount || l.sellingPrice).toFixed(2)}</td>
                     <td className="py-2.5 px-2 text-right text-gray-700">₹{Number(l.cgst || 0).toFixed(2)}</td>
@@ -709,6 +723,11 @@ function InvoiceDetailModal({
             <div className="pt-3 border-t-2 border-primary/30 space-y-2">
               <div className="flex justify-between items-center">
                 <div className="text-[11px] text-gray-600">
+                  {Number(invoice.totalDiscount || 0) > 0 && (
+                    <div className="text-emerald-700 font-semibold">
+                      Normal Total: ₹{Number(invoice.subtotalOriginal || 0).toFixed(2)} · Discount: -₹{Number(invoice.totalDiscount).toFixed(2)}
+                    </div>
+                  )}
                   <div>Taxable Value: ₹{invoice.subtotalTaxable}</div>
                   <div>Total Tax: ₹{new Decimal(invoice.totalCgst || '0').plus(invoice.totalSgst || '0').toFixed(2)}</div>
                 </div>

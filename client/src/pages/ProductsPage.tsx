@@ -243,7 +243,20 @@ export default function ProductsPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-gray-600 text-xs">
-                        {product.netWeight || product.packType}
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              (product.productType || product.packType?.toLowerCase()) === 'jar'
+                                ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                                : (product.productType || product.packType?.toLowerCase()) === 'packet'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            {product.productType || product.packType || 'packet'}
+                          </span>
+                          <span>{product.netWeight || ''}</span>
+                        </div>
                         {product.unitsPerCarton && product.unitsPerCarton > 1 && (
                           <div className="text-gray-400 text-[11px]">({product.unitsPerCarton} / carton)</div>
                         )}
@@ -559,6 +572,7 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
   const [formData, setFormData] = useState({
     name: '',
     category: 'Packaged Snacks',
+    productType: 'packet' as 'packet' | 'jar' | 'other',
     packType: 'packet',
     netWeight: '250g',
     unitsPerCarton: 1,
@@ -631,7 +645,7 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Category *</label>
               <input
@@ -641,6 +655,21 @@ function AddProductModal({ onClose, onSuccess }: { onClose: () => void; onSucces
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Product Type *</label>
+              <select
+                value={formData.productType}
+                onChange={(e) => {
+                  const t = e.target.value as 'packet' | 'jar' | 'other';
+                  setFormData({ ...formData, productType: t, packType: t });
+                }}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary bg-white text-xs font-semibold"
+              >
+                <option value="packet">Packet (Discounts OK)</option>
+                <option value="jar">Jar (No Discount)</option>
+                <option value="other">Other (No Discount)</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Net Weight</label>
@@ -789,6 +818,8 @@ function EditProductModal({
   const [formData, setFormData] = useState({
     name: product.name,
     category: product.category,
+    productType: (product.productType ||
+      (product.packType?.toLowerCase() === 'jar' ? 'jar' : product.packType?.toLowerCase() === 'packet' ? 'packet' : 'other')) as 'packet' | 'jar' | 'other',
     packType: product.packType,
     netWeight: product.netWeight || '',
     unitsPerCarton: product.unitsPerCarton || 1,
@@ -858,7 +889,7 @@ function EditProductModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Category *</label>
               <input
@@ -868,6 +899,21 @@ function EditProductModal({
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                 className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Product Type *</label>
+              <select
+                value={formData.productType}
+                onChange={(e) => {
+                  const t = e.target.value as 'packet' | 'jar' | 'other';
+                  setFormData({ ...formData, productType: t, packType: t });
+                }}
+                className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-primary bg-white text-xs font-semibold"
+              >
+                <option value="packet">Packet (Discounts OK)</option>
+                <option value="jar">Jar (No Discount)</option>
+                <option value="other">Other (No Discount)</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Net Weight</label>

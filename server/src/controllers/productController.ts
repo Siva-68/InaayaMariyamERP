@@ -7,12 +7,14 @@ import { AuditLog } from '../models/AuditLog';
 import { StockMovement } from '../models/StockMovement';
 import { createError } from '../middleware/errorHandler';
 import { logger } from '../utils/logger';
+import { resolveProductType } from '../utils/discount';
 
 export const createProductSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').trim(),
   category: z.string().min(1, 'Category is required').trim(),
   sapCode: z.string().trim().nullable().optional(),
   barcode: z.string().trim().nullable().optional(),
+  productType: z.enum(['packet', 'jar', 'other']).optional(),
   packType: z.string().trim().default('packet'),
   netWeight: z.string().trim().nullable().optional(),
   piecesPerPack: z.number().int().positive().nullable().optional(),
@@ -145,8 +147,15 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     const sgst = data.sgstRate !== undefined && data.sgstRate !== null ? Number(data.sgstRate) : 2.5;
     const totalGst = data.gstRate !== undefined && data.gstRate !== null ? Number(data.gstRate) : (cgst + sgst);
 
+    const resolvedProductType = resolveProductType({
+      productType: data.productType,
+      packType: data.packType,
+    });
+
     const product = new Product({
       ...data,
+      productType: resolvedProductType,
+      packType: data.packType || (resolvedProductType === 'jar' ? 'jar' : 'packet'),
       cgstRate: cgst,
       sgstRate: sgst,
       gstRate: totalGst,
@@ -243,7 +252,18 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
     if (updates.category !== undefined) product.category = updates.category;
     if (updates.sapCode !== undefined) product.sapCode = updates.sapCode;
     if (updates.barcode !== undefined) product.barcode = updates.barcode;
-    if (updates.packType !== undefined) product.packType = updates.packType;
+    if (updates.productType !== undefined) {
+      product.productType = updates.productType;
+      if (updates.packType === undefined) {
+        product.packType = updates.productType === 'jar' ? 'jar' : updates.productType === 'packet' ? 'packet' : product.packType;
+      }
+    }
+    if (updates.packType !== undefined) {
+      product.packType = updates.packType;
+      if (updates.productType === undefined) {
+        product.productType = resolveProductType({ packType: updates.packType });
+      }
+    }
     if (updates.netWeight !== undefined) product.netWeight = updates.netWeight;
     if (updates.piecesPerPack !== undefined) product.piecesPerPack = updates.piecesPerPack;
     if (updates.unitsPerCarton !== undefined) product.unitsPerCarton = updates.unitsPerCarton;

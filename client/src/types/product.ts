@@ -4,6 +4,7 @@ export interface Product {
   category: string;
   sapCode?: string | null;
   barcode?: string | null;
+  productType?: 'packet' | 'jar' | 'other';
   packType: string;
   netWeight?: string | null;
   piecesPerPack?: number | null;

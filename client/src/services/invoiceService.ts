@@ -2,15 +2,24 @@ import { api } from './api';
 import type { Invoice } from '../types/invoice';
 import type { ApiResponse } from '../types/auth';
 
+import type { DiscountType, CustomerType } from '../types/customer';
+
 export interface CreateInvoicePayload {
   idempotencyKey?: string;
+  customerId?: string | null;
   customerName: string;
   customerMobile: string;
+  customerAddress?: string | null;
+  customerGstNumber?: string | null;
+  customerType?: CustomerType;
   customerEmail?: string;
   lines: Array<{
     productId: string;
     quantity: number;
-    sellingPrice: string;
+    sellingPrice?: string;
+    discountType?: DiscountType;
+    discountValue?: string | number | null;
+    saveAsDefault?: boolean;
   }>;
   payment: {
     method: 'cash' | 'upi' | 'split';

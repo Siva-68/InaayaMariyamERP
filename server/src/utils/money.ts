@@ -44,14 +44,17 @@ export interface InvoiceTotalsCalculation {
 export function calculateTaxLine(
   unitPriceStr: string,
   quantity: number,
-  gstRate: number
+  gstRate: number,
+  lineTotalOverride?: string
 ): TaxLineCalculation {
   const price = new Decimal(unitPriceStr);
   const qty = new Decimal(quantity);
   const rate = new Decimal(gstRate);
 
-  // Line total is quantity × unit selling price (inclusive of GST)
-  const lineTotal = price.times(qty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  // Line total is quantity × unit selling price (inclusive of GST), or exact override for fractional discounts (e.g. 35.625 * 20 = 712.50)
+  const lineTotal = lineTotalOverride
+    ? new Decimal(lineTotalOverride).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+    : price.times(qty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
   // Taxable Value = Line Total / (1 + (gstRate / 100))
   const divisor = new Decimal(1).plus(rate.dividedBy(100));
@@ -65,9 +68,12 @@ export function calculateTaxLine(
   // Ensure CGST + SGST exactly equals totalTax without rounding loss
   const sgst = totalTax.minus(cgst).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
+  const unitFormatted = price.toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3);
+  const displayUnit = unitFormatted.endsWith('0') ? price.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2) : unitFormatted;
+
   return {
     quantity,
-    unitPrice: price.toFixed(2),
+    unitPrice: displayUnit,
     gstRate,
     taxableAmount: taxableAmount.toFixed(2),
     cgst: cgst.toFixed(2),
@@ -137,7 +143,7 @@ export function computeGstBreakdown(
  * Aggregates all line item taxes and totals safely without JavaScript floating point errors.
  */
 export function calculateInvoiceTotals(
-  items: Array<{ unitPrice: string; quantity: number; gstRate: number }>
+  items: Array<{ unitPrice: string; quantity: number; gstRate: number; lineTotalOverride?: string }>
 ): InvoiceTotalsCalculation {
   let subtotalTaxable = new Decimal(0);
   let totalCgst = new Decimal(0);
@@ -145,7 +151,7 @@ export function calculateInvoiceTotals(
   let grandTotal = new Decimal(0);
 
   const lines = items.map((item) => {
-    const calc = calculateTaxLine(item.unitPrice, item.quantity, item.gstRate);
+    const calc = calculateTaxLine(item.unitPrice, item.quantity, item.gstRate, item.lineTotalOverride);
     subtotalTaxable = subtotalTaxable.plus(calc.taxableAmount);
     totalCgst = totalCgst.plus(calc.cgst);
     totalSgst = totalSgst.plus(calc.sgst);

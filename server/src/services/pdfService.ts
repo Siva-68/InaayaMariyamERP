@@ -158,6 +158,24 @@ export function generateInvoicePdf(
 
   y += 15;
 
+  // Optional Customer Address & GSTIN (backward compatible)
+  if (invoice.customerAddress || invoice.customerGstNumber) {
+    doc.font(fonts.regular).fontSize(8.5).fillColor(grayDark);
+    if (invoice.customerAddress) {
+      doc.text(`Address :  ${invoice.customerAddress}`, margin + 4, y, {
+        width: invoice.customerGstNumber ? contentWidth * 0.62 : contentWidth - 8,
+        ellipsis: true,
+      });
+    }
+    if (invoice.customerGstNumber) {
+      doc.text(`Customer GSTIN :  ${invoice.customerGstNumber}`, margin, y, {
+        align: 'right',
+        width: contentWidth - 4,
+      });
+    }
+    y += 13;
+  }
+
   // Invoice Number & Date
   doc
     .font(fonts.regular)
@@ -199,10 +217,13 @@ export function generateInvoicePdf(
   y += 24;
 
   // Table Rows
+  const hasAnyDiscount = Number(invoice.totalDiscount?.toString() || 0) > 0;
   (invoice.lines || []).forEach((line, index) => {
+    const lineDisc = Number(line.discountAmount?.toString() || 0);
+    const rowHeight = lineDisc > 0 ? 28 : 20;
     const isEven = index % 2 === 0;
     if (isEven) {
-      doc.rect(margin, y, contentWidth, 20).fill('#FAFAFA');
+      doc.rect(margin, y, contentWidth, rowHeight).fill('#FAFAFA');
     }
 
     const desc = `${line.productName}${line.quantity > 1 ? ` (Qty: ${line.quantity})` : ''}`;
@@ -214,12 +235,25 @@ export function generateInvoicePdf(
     doc.font(fonts.regular).fontSize(8.5).fillColor(grayDark);
     doc.text(String(index + 1), colSno, y + 5, { width: 30, align: 'center' });
     doc.text(desc, colDesc, y + 5, { width: 195, ellipsis: true });
+    if (lineDisc > 0) {
+      const orig = Number(line.originalPrice?.toString() || line.sellingPrice?.toString() || 0).toFixed(2);
+      const discUnit = line.sellingPrice?.toString() || '0.00';
+      doc
+        .font(fonts.italic)
+        .fontSize(7)
+        .fillColor('#059669')
+        .text(`MRP/Rate: ₹${orig} → ₹${discUnit} (Disc: -₹${lineDisc.toFixed(2)})`, colDesc, y + 16, {
+          width: 195,
+          ellipsis: true,
+        });
+      doc.font(fonts.regular).fontSize(8.5).fillColor(grayDark);
+    }
     doc.text(`₹${taxablePrice}`, colPrice, y + 5, { width: 70, align: 'right' });
     doc.text(`₹${cgstVal}`, colCgst, y + 5, { width: 65, align: 'right' });
     doc.text(`₹${sgstVal}`, colSgst, y + 5, { width: 65, align: 'right' });
     doc.font(fonts.bold).text(`₹${totalVal}`, colTotal, y + 5, { width: 65, align: 'right' });
 
-    y += 20;
+    y += rowHeight;
   });
 
   // Table bottom border
@@ -273,10 +307,28 @@ export function generateInvoicePdf(
     .text(words, margin, y, { width: leftBoxWidth });
 
   // Right: Summary Box with explicit GST percentages applied before total sum
-  const summaryBoxHeight = Math.max(105, 75 + slabs.length * 28);
+  const summaryBoxHeight = Math.max(115, 80 + slabs.length * 28 + (hasAnyDiscount ? 30 : 0));
   doc.rect(rightBoxX, startBottomY, rightBoxWidth, summaryBoxHeight).fillAndStroke('#F9FAFB', grayBorder);
 
   let curSY = startBottomY + 8;
+  if (hasAnyDiscount) {
+    const origSub = Number(invoice.subtotalOriginal?.toString() || 0).toFixed(2);
+    const totDisc = Number(invoice.totalDiscount?.toString() || 0).toFixed(2);
+    doc.font(fonts.regular).fontSize(8).fillColor(grayLight);
+    doc.text('Normal Total :', rightBoxX + 10, curSY);
+    doc.font(fonts.bold).fillColor(grayDark).text(`₹${origSub}`, rightBoxX + 110, curSY, {
+      align: 'right',
+      width: rightBoxWidth - 120,
+    });
+    curSY += 14;
+    doc.font(fonts.regular).fontSize(8).fillColor('#059669');
+    doc.text('Total Discount :', rightBoxX + 10, curSY);
+    doc.font(fonts.bold).text(`-₹${totDisc}`, rightBoxX + 110, curSY, {
+      align: 'right',
+      width: rightBoxWidth - 120,
+    });
+    curSY += 15;
+  }
   doc.font(fonts.regular).fontSize(8.5).fillColor(grayLight);
   doc.text('Taxable Subtotal :', rightBoxX + 10, curSY);
   doc.font(fonts.bold).fillColor(grayDark).text(`₹${invoice.subtotalTaxable}`, rightBoxX + 110, curSY, {

@@ -6,12 +6,15 @@ import LoginPage from '@/pages/LoginPage';
 import NewBillPage from '@/pages/NewBillPage';
 import PastInvoicesPage from '@/pages/PastInvoicesPage';
 import ProductsPage from '@/pages/ProductsPage';
+import CustomersPage from '@/pages/CustomersPage';
 import DashboardPage from '@/pages/DashboardPage';
+import PwaInstallPrompt from '@/components/PwaInstallPrompt';
 
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <PwaInstallPrompt />
         <Routes>
           {/* Public login route */}
           <Route path="/login" element={<LoginPage />} />
@@ -29,6 +32,7 @@ export default function App() {
           >
             <Route path="/bill/new" element={<NewBillPage />} />
             <Route path="/invoices" element={<PastInvoicesPage />} />
+            <Route path="/customers" element={<CustomersPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
           </Route>

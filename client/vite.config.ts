@@ -8,18 +8,42 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico'],
+      includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png', 'logo.png'],
       manifest: {
-        name: 'HINAYA MARIYAM ERP',
-        short_name: 'HM ERP',
-        description: 'Retail ERP & Billing Management',
-        theme_color: '#2E8B57',
-        background_color: '#F7FAF7',
+        id: '/',
+        name: 'Inaaya ERP',
+        short_name: 'Inaaya ERP',
+        description: 'Inaaya Enterprises Retail ERP, Billing & Customer Management',
+        theme_color: '#8B1E1E',
+        background_color: '#FAF8F7',
         display: 'standalone',
+        orientation: 'portrait-primary',
         start_url: '/',
+        scope: '/',
+        icons: [
+          {
+            src: '/pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         runtimeCaching: [
           {
             urlPattern: /^\/api\//,

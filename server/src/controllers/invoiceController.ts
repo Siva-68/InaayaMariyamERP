@@ -6,11 +6,21 @@ import { Product } from '../models/Product';
 import { Invoice } from '../models/Invoice';
 import { Payment } from '../models/Payment';
 import { Customer } from '../models/Customer';
+import { CustomerDiscountHistory } from '../models/CustomerDiscountHistory';
 import { StockMovement } from '../models/StockMovement';
 import { AuditLog } from '../models/AuditLog';
 import { getNextInvoiceNumber } from '../models/InvoiceCounter';
 import { isReplicaSetCapable } from '../config/db';
 import { calculateInvoiceTotals } from '../utils/money';
+import {
+  calculateLineDiscount,
+  isPacketProduct,
+  resolveProductType,
+  GSTIN_REGEX,
+  INDIAN_MOBILE_REGEX,
+  type DiscountType,
+  type SavedDiscountType,
+} from '../utils/discount';
 import { generateInvoicePdf, DEFAULT_BUSINESS_DETAILS, PdfFontStyle } from '../services/pdfService';
 import { dispatchInvoiceNotifications, getWhatsAppShareUrls } from '../services/notificationService';
 import { createError } from '../middleware/errorHandler';
@@ -18,18 +28,36 @@ import { logger } from '../utils/logger';
 
 export const createInvoiceSchema = z.object({
   idempotencyKey: z.string().uuid('Idempotency key must be a valid UUID').optional(),
+  customerId: z.string().trim().nullable().optional(),
   customerName: z.string().min(2, 'Customer name must be at least 2 characters').trim(),
   customerMobile: z
     .string({ required_error: 'Customer mobile number is mandatory' })
     .trim()
-    .regex(/^[6-9]\d{9}$/, 'Please enter a valid 10-digit Indian mobile number'),
+    .regex(INDIAN_MOBILE_REGEX, 'Please enter a valid 10-digit Indian mobile number'),
+  customerAddress: z.string().trim().max(300).nullable().optional(),
+  customerGstNumber: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .refine((v) => v === '' || GSTIN_REGEX.test(v), {
+      message: 'Invalid GSTIN format (expected 15-character GSTIN)',
+    })
+    .nullable()
+    .optional(),
+  customerType: z.enum(['Retailer', 'Individual', 'Other']).optional(),
   customerEmail: z.string().email().trim().nullable().optional(),
   lines: z
     .array(
       z.object({
         productId: z.string().min(1, 'Product ID is required'),
         quantity: z.number().int().positive('Quantity must be at least 1'),
-        sellingPrice: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Invalid price format'),
+        sellingPrice: z.string().regex(/^\d+(\.\d{1,3})?$/, 'Invalid price format').optional(),
+        discountType: z.enum(['none', 'fixed_price', 'percentage', 'fixed_amount']).optional(),
+        discountValue: z
+          .union([z.string().regex(/^\d+(\.\d{1,3})?$/), z.number().nonnegative()])
+          .nullable()
+          .optional(),
+        saveAsDefault: z.boolean().optional(),
       })
     )
     .min(1, 'At least one product line is required'),
@@ -55,7 +83,18 @@ export const addPaymentSchema = z.object({
  * Core Billing endpoint: creates invoice, deducts stock, records payment, and writes movements atomically.
  */
 export async function createInvoice(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const { idempotencyKey, customerName, customerMobile, customerEmail, lines, payment } = req.body;
+  const {
+    idempotencyKey,
+    customerId,
+    customerName,
+    customerMobile,
+    customerAddress,
+    customerGstNumber,
+    customerType,
+    customerEmail,
+    lines,
+    payment,
+  } = req.body;
 
   try {
     // 1. Idempotency guard: Return existing invoice if previously finalized
@@ -74,11 +113,26 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       }
     }
 
+    // 1b. Look up existing customer profile (by ID or mobile) to load saved discounts
+    let existingCustomer = null;
+    if (customerId && mongoose.Types.ObjectId.isValid(customerId)) {
+      existingCustomer = await Customer.findById(customerId);
+    }
+    if (!existingCustomer) {
+      existingCustomer = await Customer.findOne({ mobile: customerMobile });
+    }
+
     // 2. Fetch and validate all products in the cart
     const productIds = lines.map((l: { productId: string }) => l.productId);
-    const products = await Product.find({ _id: { $in: productIds } });
+    const uniqueProductIds = Array.from(new Set(productIds));
+    for (const pid of uniqueProductIds) {
+      if (!mongoose.Types.ObjectId.isValid(pid as string)) {
+        return next(createError(`Invalid product ID: ${pid}`, 400, 'INVALID_PRODUCT_ID'));
+      }
+    }
+    const products = await Product.find({ _id: { $in: uniqueProductIds } });
 
-    if (products.length !== lines.length) {
+    if (products.length !== uniqueProductIds.length) {
       return next(createError('One or more products in the cart could not be found', 404, 'PRODUCT_NOT_FOUND'));
     }
 
@@ -87,41 +141,33 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       productMap.set(p._id.toString(), p);
     }
 
-    // 3. Strict business invariant validations: Active status, Unconfirmed GST rates, Server Price verification
+    const isAdmin = req.session.role === 'admin';
+
+    // 3. Strict business invariant validations: Active status, Packet-Only Discounts, Server Price & Discount Verification
     const itemsForCalculation: Array<{
       product: (typeof products)[0];
+      productType: 'packet' | 'jar' | 'other';
       quantity: number;
+      normalPrice: string;
       unitPrice: string;
+      discountType: DiscountType;
+      discountValue: string;
+      discountPerUnit: string;
+      originalLineTotal: string;
+      discountLineTotal: string;
+      finalLineTotal: string;
       gstRate: number;
+      saveAsDefault: boolean;
     }> = [];
+
+    let subtotalOriginal = new Decimal(0);
+    let totalDiscount = new Decimal(0);
 
     for (const line of lines) {
       const p = productMap.get(line.productId)!;
 
       if (!p.isActive) {
         return next(createError(`Product "${p.name}" is inactive and cannot be billed`, 422, 'PRODUCT_INACTIVE'));
-      }
-
-      // Determine effective GST rate (from product.gstRate or sum of cgstRate + sgstRate, default 5%)
-      let effectiveGst = p.gstRate;
-      if (effectiveGst === null || effectiveGst === undefined) {
-        if (p.cgstRate !== undefined && p.cgstRate !== null && p.sgstRate !== undefined && p.sgstRate !== null) {
-          effectiveGst = Number(p.cgstRate) + Number(p.sgstRate);
-        } else {
-          effectiveGst = 5.0; // default 2.5% CGST + 2.5% SGST
-        }
-      }
-
-      // Revalidate server selling price against client submitted price to prevent client tampering
-      const serverPrice = p.sellingPrice.toString();
-      if (new Decimal(serverPrice).toFixed(2) !== new Decimal(line.sellingPrice).toFixed(2)) {
-        return next(
-          createError(
-            `Price mismatch for "${p.name}". Server price is ₹${serverPrice}, but client sent ₹${line.sellingPrice}. Please refresh your cart.`,
-            422,
-            'PRICE_CHANGED'
-          )
-        );
       }
 
       // Check current stock availability
@@ -135,20 +181,182 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
         );
       }
 
+      // Determine effective GST rate (from product.gstRate or sum of cgstRate + sgstRate, default 5%)
+      let effectiveGst = p.gstRate;
+      if (effectiveGst === null || effectiveGst === undefined) {
+        if (p.cgstRate !== undefined && p.cgstRate !== null && p.sgstRate !== undefined && p.sgstRate !== null) {
+          effectiveGst = Number(p.cgstRate) + Number(p.sgstRate);
+        } else {
+          effectiveGst = 5.0; // default 2.5% CGST + 2.5% SGST
+        }
+      }
+
+      const normalPrice = p.sellingPrice.toString();
+      const prodType = resolveProductType(p);
+      const isPacket = isPacketProduct(p);
+
+      // Look up any saved customer discount for this product
+      const savedDiscount = existingCustomer?.defaultDiscounts?.find(
+        (d) => d.productId.toString() === p._id.toString()
+      );
+
+      let effectiveDiscountType: DiscountType = 'none';
+      let effectiveDiscountValue: string | number = 0;
+      const shouldSaveDefault = Boolean(line.saveAsDefault);
+
+      if (shouldSaveDefault && !isAdmin) {
+        return next(
+          createError(
+            'Only administrators are authorized to save or modify permanent customer discounts.',
+            403,
+            'FORBIDDEN'
+          )
+        );
+      }
+
+      const hasExplicitDiscountField = line.discountType !== undefined;
+
+      if (!isPacket) {
+        // JAR / Non-Packet: NEVER allow discounts even if frontend is bypassed!
+        if (hasExplicitDiscountField && line.discountType !== 'none' && Number(line.discountValue || 0) > 0) {
+          return next(
+            createError(
+              `Discounts are not allowed for "${p.name}" because it is a ${prodType} product. Only packet items are eligible for discounts.`,
+              422,
+              'DISCOUNT_NOT_ALLOWED_FOR_JAR'
+            )
+          );
+        }
+        if (shouldSaveDefault) {
+          return next(
+            createError(
+              `Cannot save a customer discount for "${p.name}" because it is not a packet product.`,
+              422,
+              'DISCOUNT_NOT_ALLOWED_FOR_JAR'
+            )
+          );
+        }
+        // Reject tampered selling price on Jar product
+        if (
+          line.sellingPrice !== undefined &&
+          new Decimal(normalPrice).toFixed(2) !== new Decimal(line.sellingPrice).toFixed(2)
+        ) {
+          return next(
+            createError(
+              `Price mismatch for "${p.name}". Jar items cannot be discounted (Server price: ₹${normalPrice}, Sent: ₹${line.sellingPrice}).`,
+              422,
+              'DISCOUNT_NOT_ALLOWED_FOR_JAR'
+            )
+          );
+        }
+        effectiveDiscountType = 'none';
+        effectiveDiscountValue = 0;
+      } else {
+        // PACKET product discount priority:
+        // 1. Explicit override sent by client (admin only if different from saved discount)
+        // 2. Saved customer discount for this product
+        // 3. Normal selling price (no discount)
+        if (hasExplicitDiscountField) {
+          const reqType: DiscountType = line.discountType;
+          const reqVal = line.discountValue ?? 0;
+
+          const matchesSaved = savedDiscount
+            ? reqType === savedDiscount.discountType &&
+              new Decimal(reqVal || 0).equals(new Decimal(savedDiscount.discountValue.toString()))
+            : reqType === 'none' || new Decimal(reqVal || 0).isZero();
+
+          if (!matchesSaved && !isAdmin) {
+            return next(
+              createError(
+                'Only administrators are authorized to override packet discounts during billing.',
+                403,
+                'FORBIDDEN'
+              )
+            );
+          }
+
+          effectiveDiscountType = reqType;
+          effectiveDiscountValue = reqVal;
+        } else if (savedDiscount) {
+          effectiveDiscountType = savedDiscount.discountType;
+          effectiveDiscountValue = savedDiscount.discountValue.toString();
+        } else if (
+          line.sellingPrice !== undefined &&
+          new Decimal(normalPrice).toFixed(2) !== new Decimal(line.sellingPrice).toFixed(2)
+        ) {
+          // Legacy client sent mismatched price with no discount specification -> block tampering
+          return next(
+            createError(
+              `Price mismatch for "${p.name}". Server price is ₹${normalPrice}, but client sent ₹${line.sellingPrice}. Please refresh your cart.`,
+              422,
+              'PRICE_CHANGED'
+            )
+          );
+        }
+      }
+
+      // Compute & validate discount strictly against normalPrice (NO double discounts!)
+      const discountEval = calculateLineDiscount({
+        normalPrice,
+        quantity: line.quantity,
+        productType: prodType,
+        packType: p.packType,
+        discountType: effectiveDiscountType,
+        discountValue: effectiveDiscountValue,
+      });
+
+      if (!discountEval.ok) {
+        return next(createError(discountEval.error.message, 422, discountEval.error.code));
+      }
+
+      const dRes = discountEval.result;
+
+      // Verify submitted sellingPrice if provided and client also specified an explicit discount
+      if (hasExplicitDiscountField && line.sellingPrice !== undefined) {
+        const sentPrice = new Decimal(line.sellingPrice);
+        const calc2dp = new Decimal(dRes.finalUnitPrice2dp);
+        const calcExact = new Decimal(dRes.finalUnitPrice);
+        if (
+          sentPrice.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).minus(calc2dp).abs().greaterThan('0.01') &&
+          sentPrice.minus(calcExact).abs().greaterThan('0.01')
+        ) {
+          return next(
+            createError(
+              `Calculated price mismatch for "${p.name}". Expected ₹${dRes.finalUnitPrice}, received ₹${line.sellingPrice}.`,
+              422,
+              'PRICE_CHANGED'
+            )
+          );
+        }
+      }
+
+      subtotalOriginal = subtotalOriginal.plus(dRes.originalLineTotal);
+      totalDiscount = totalDiscount.plus(dRes.discountLineTotal);
+
       itemsForCalculation.push({
         product: p,
+        productType: prodType,
         quantity: line.quantity,
-        unitPrice: serverPrice,
+        normalPrice: dRes.normalUnitPrice,
+        unitPrice: dRes.finalUnitPrice,
+        discountType: dRes.discountType,
+        discountValue: dRes.discountValue,
+        discountPerUnit: dRes.discountPerUnit,
+        originalLineTotal: dRes.originalLineTotal,
+        discountLineTotal: dRes.discountLineTotal,
+        finalLineTotal: dRes.finalLineTotal,
         gstRate: effectiveGst,
+        saveAsDefault: shouldSaveDefault && isPacket && isAdmin,
       });
     }
 
-    // 4. Safe Financial Totals calculation using decimal.js
+    // 4. Safe Financial Totals calculation using decimal.js (with exact line total overrides for fractional prices like 35.625 * 20 = 712.50)
     const totals = calculateInvoiceTotals(
       itemsForCalculation.map((i) => ({
         unitPrice: i.unitPrice,
         quantity: i.quantity,
         gstRate: i.gstRate,
+        lineTotalOverride: i.finalLineTotal,
       }))
     );
 
@@ -190,16 +398,149 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       // Allocate server-generated sequential invoice number
       const invoiceNumber = await getNextInvoiceNumber(session || undefined);
 
-      // Snapshot line items
+      // Record / Update Customer record in separate 'customers' collection first so we can link customerId
+      const grandTotalDec = new Decimal(totals.grandTotal);
+      let customerDoc = existingCustomer;
+      const cleanedAddress = customerAddress !== undefined ? (customerAddress ? String(customerAddress).trim() : null) : undefined;
+      const cleanedGst = customerGstNumber !== undefined ? (customerGstNumber ? String(customerGstNumber).trim().toUpperCase() : null) : undefined;
+
+      if (customerDoc) {
+        customerDoc.name = customerName;
+        if (customerEmail) customerDoc.email = customerEmail;
+        if (cleanedAddress !== undefined && cleanedAddress !== null && cleanedAddress !== '') {
+          customerDoc.address = cleanedAddress;
+        }
+        if (cleanedGst !== undefined && cleanedGst !== null && cleanedGst !== '') {
+          customerDoc.gstNumber = cleanedGst;
+        }
+        if (customerType) customerDoc.customerType = customerType;
+        const currentTotal = new Decimal(customerDoc.totalPurchaseAmount?.toString() || '0');
+        customerDoc.totalPurchaseAmount = mongoose.Types.Decimal128.fromString(currentTotal.plus(grandTotalDec).toFixed(2));
+        customerDoc.totalInvoicesCount += 1;
+        customerDoc.lastPurchaseDate = new Date();
+        customerDoc.lastInvoiceNumber = invoiceNumber;
+      } else {
+        const createdCustomers = await Customer.create(
+          [
+            {
+              name: customerName,
+              mobile: customerMobile,
+              email: customerEmail || null,
+              address: cleanedAddress || null,
+              gstNumber: cleanedGst || null,
+              customerType: customerType || 'Individual',
+              defaultDiscounts: [],
+              totalPurchaseAmount: mongoose.Types.Decimal128.fromString(grandTotalDec.toFixed(2)),
+              totalInvoicesCount: 1,
+              lastPurchaseDate: new Date(),
+              lastInvoiceNumber: invoiceNumber,
+            },
+          ],
+          session ? { session } : {}
+        );
+        customerDoc = createdCustomers[0];
+      }
+
+      // Apply any explicit "saveAsDefault" packet discount updates requested by Admin
+      const now = new Date();
+      for (const item of itemsForCalculation) {
+        if (item.saveAsDefault && customerDoc) {
+          const existingIdx = customerDoc.defaultDiscounts.findIndex(
+            (d) => d.productId.toString() === item.product._id.toString()
+          );
+          if (item.discountType === 'none') {
+            if (existingIdx >= 0) {
+              const removed = customerDoc.defaultDiscounts[existingIdx];
+              customerDoc.defaultDiscounts.splice(existingIdx, 1);
+              await CustomerDiscountHistory.create(
+                [
+                  {
+                    customerId: customerDoc._id,
+                    productId: item.product._id,
+                    productName: item.product.name,
+                    action: 'removed',
+                    originalSellingPrice: mongoose.Types.Decimal128.fromString(item.normalPrice),
+                    discountType: 'none',
+                    discountValue: mongoose.Types.Decimal128.fromString('0.00'),
+                    finalSellingPrice: mongoose.Types.Decimal128.fromString(item.normalPrice),
+                    previousDiscount: {
+                      discountType: removed.discountType,
+                      discountValue: removed.discountValue.toString(),
+                      finalSellingPrice: removed.finalSellingPrice.toString(),
+                    },
+                    reason: `Removed during billing (${invoiceNumber})`,
+                    changedBy: req.session.userId,
+                  },
+                ],
+                session ? { session } : {}
+              );
+            }
+          } else {
+            const prev =
+              existingIdx >= 0
+                ? {
+                    discountType: customerDoc.defaultDiscounts[existingIdx].discountType,
+                    discountValue: customerDoc.defaultDiscounts[existingIdx].discountValue.toString(),
+                    finalSellingPrice: customerDoc.defaultDiscounts[existingIdx].finalSellingPrice.toString(),
+                  }
+                : null;
+            const entry = {
+              productId: item.product._id as mongoose.Types.ObjectId,
+              productName: item.product.name,
+              originalSellingPrice: mongoose.Types.Decimal128.fromString(item.normalPrice),
+              discountType: item.discountType as SavedDiscountType,
+              discountValue: mongoose.Types.Decimal128.fromString(item.discountValue),
+              finalSellingPrice: mongoose.Types.Decimal128.fromString(item.unitPrice),
+              createdAt: existingIdx >= 0 ? customerDoc.defaultDiscounts[existingIdx].createdAt : now,
+              updatedAt: now,
+            };
+            if (existingIdx >= 0) {
+              customerDoc.defaultDiscounts[existingIdx] = entry;
+            } else {
+              customerDoc.defaultDiscounts.push(entry);
+            }
+            await CustomerDiscountHistory.create(
+              [
+                {
+                  customerId: customerDoc._id,
+                  productId: item.product._id,
+                  productName: item.product.name,
+                  action: existingIdx >= 0 ? 'updated' : 'created',
+                  originalSellingPrice: entry.originalSellingPrice,
+                  discountType: entry.discountType,
+                  discountValue: entry.discountValue,
+                  finalSellingPrice: entry.finalSellingPrice,
+                  previousDiscount: prev,
+                  reason: `Saved during billing (${invoiceNumber})`,
+                  changedBy: req.session.userId,
+                },
+              ],
+              session ? { session } : {}
+            );
+          }
+        }
+      }
+
+      if (existingCustomer && customerDoc) {
+        await customerDoc.save(session ? { session } : undefined);
+      }
+
+      // Snapshot line items (preserving originalPrice, discount details, and final unitPrice immutably)
       const snapshotLines = itemsForCalculation.map((item, index) => {
         const calc = totals.lines[index];
         return {
           lineNumber: index + 1,
           productId: item.product._id,
           productName: item.product.name,
+          productType: item.productType,
           unit: item.product.packType || 'packet',
           quantity: item.quantity,
-          sellingPrice: mongoose.Types.Decimal128.fromString(calc.unitPrice),
+          originalPrice: mongoose.Types.Decimal128.fromString(item.normalPrice),
+          discountType: item.discountType,
+          discountValue: mongoose.Types.Decimal128.fromString(item.discountValue),
+          discountPerUnit: mongoose.Types.Decimal128.fromString(item.discountPerUnit),
+          discountAmount: mongoose.Types.Decimal128.fromString(item.discountLineTotal),
+          sellingPrice: mongoose.Types.Decimal128.fromString(item.unitPrice),
           purchaseCost: item.product.purchasePrice,
           gstRate: item.gstRate,
           taxableAmount: mongoose.Types.Decimal128.fromString(calc.taxableAmount),
@@ -214,11 +555,16 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
         [
           {
             invoiceNumber,
+            customerId: customerDoc?._id || null,
             customerName,
             customerMobile,
+            customerAddress: cleanedAddress ?? customerDoc?.address ?? null,
+            customerGstNumber: cleanedGst ?? customerDoc?.gstNumber ?? null,
             customerEmail: customerEmail || null,
             status: 'finalized',
             lines: snapshotLines,
+            subtotalOriginal: mongoose.Types.Decimal128.fromString(subtotalOriginal.toFixed(2)),
+            totalDiscount: mongoose.Types.Decimal128.fromString(totalDiscount.toFixed(2)),
             subtotalTaxable: mongoose.Types.Decimal128.fromString(totals.subtotalTaxable),
             totalCgst: mongoose.Types.Decimal128.fromString(totals.totalCgst),
             totalSgst: mongoose.Types.Decimal128.fromString(totals.totalSgst),
@@ -294,35 +640,6 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
               referenceId: invoice._id,
               reason: `Billed in ${invoice.invoiceNumber}`,
               performedBy: req.session.userId,
-            },
-          ],
-          session ? { session } : {}
-        );
-      }
-
-      // Record / Update Customer record in separate 'customers' collection
-      const grandTotalDec = new Decimal(totals.grandTotal);
-      const existingCust = await Customer.findOne({ mobile: customerMobile });
-      if (existingCust) {
-        existingCust.name = customerName;
-        if (customerEmail) existingCust.email = customerEmail;
-        const currentTotal = new Decimal(existingCust.totalPurchaseAmount?.toString() || '0');
-        existingCust.totalPurchaseAmount = mongoose.Types.Decimal128.fromString(currentTotal.plus(grandTotalDec).toFixed(2));
-        existingCust.totalInvoicesCount += 1;
-        existingCust.lastPurchaseDate = new Date();
-        existingCust.lastInvoiceNumber = invoice.invoiceNumber;
-        await existingCust.save(session ? { session } : undefined);
-      } else {
-        await Customer.create(
-          [
-            {
-              name: customerName,
-              mobile: customerMobile,
-              email: customerEmail || null,
-              totalPurchaseAmount: mongoose.Types.Decimal128.fromString(grandTotalDec.toFixed(2)),
-              totalInvoicesCount: 1,
-              lastPurchaseDate: new Date(),
-              lastInvoiceNumber: invoice.invoiceNumber,
             },
           ],
           session ? { session } : {}
