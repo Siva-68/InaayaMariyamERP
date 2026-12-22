@@ -32,7 +32,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { numberToIndianWords } from '../utils/numberToWords';
 import {
   INDIAN_MOBILE_REGEX,
-  GSTIN_REGEX,
   isPacketProduct,
   resolveProductType,
   computeDiscountPreview,
@@ -343,10 +342,6 @@ export default function NewBillPage() {
       return;
     }
     const cleanedGst = customerGstNumber.trim().toUpperCase();
-    if (cleanedGst && !GSTIN_REGEX.test(cleanedGst)) {
-      setCustomerNotice({ type: 'err', text: 'Invalid GSTIN format (leave blank if none).' });
-      return;
-    }
 
     setCreatingCustomer(true);
     try {
@@ -607,10 +602,6 @@ export default function NewBillPage() {
     }
 
     const cleanedGst = customerGstNumber.trim().toUpperCase();
-    if (cleanedGst && !GSTIN_REGEX.test(cleanedGst)) {
-      setErrorMessage('Invalid GSTIN format. Leave it empty if the customer does not have a GST number.');
-      return;
-    }
 
     if (calculations.hasInvalidDiscount) {
       setErrorMessage('One or more packet discount values are invalid. Please correct them before billing.');
@@ -925,7 +916,6 @@ export default function NewBillPage() {
                   <FileText className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={15} />
                   <input
                     type="text"
-                    maxLength={15}
                     value={customerGstNumber}
                     onChange={(e) => setCustomerGstNumber(e.target.value.toUpperCase())}
                     className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm font-mono uppercase focus:outline-none focus:border-primary focus:bg-white"

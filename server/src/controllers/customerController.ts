@@ -12,7 +12,6 @@ import {
   calculateLineDiscount,
   escapeRegex,
   INDIAN_MOBILE_REGEX,
-  GSTIN_REGEX,
   isPacketProduct,
   type SavedDiscountType,
 } from '../utils/discount';
@@ -20,10 +19,8 @@ import {
 const optionalGstSchema = z
   .string()
   .trim()
+  .max(50, 'GST number is too long')
   .transform((v) => v.toUpperCase())
-  .refine((v) => v === '' || GSTIN_REGEX.test(v), {
-    message: 'Invalid GSTIN format (expected 15-character GSTIN, e.g., 33BEWPA6233E1ZO)',
-  })
   .optional()
   .nullable();
 

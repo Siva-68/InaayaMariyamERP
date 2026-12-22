@@ -16,7 +16,6 @@ import {
   calculateLineDiscount,
   isPacketProduct,
   resolveProductType,
-  GSTIN_REGEX,
   INDIAN_MOBILE_REGEX,
   type DiscountType,
   type SavedDiscountType,
@@ -38,10 +37,8 @@ export const createInvoiceSchema = z.object({
   customerGstNumber: z
     .string()
     .trim()
+    .max(50, 'GST number is too long')
     .transform((v) => v.toUpperCase())
-    .refine((v) => v === '' || GSTIN_REGEX.test(v), {
-      message: 'Invalid GSTIN format (expected 15-character GSTIN)',
-    })
     .nullable()
     .optional(),
   customerType: z.enum(['Retailer', 'Individual', 'Other']).optional(),

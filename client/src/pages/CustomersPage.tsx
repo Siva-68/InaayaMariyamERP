@@ -25,7 +25,6 @@ import { invoiceService } from '../services/invoiceService';
 import { useAuth } from '../contexts/AuthContext';
 import {
   INDIAN_MOBILE_REGEX,
-  GSTIN_REGEX,
   isPacketProduct,
   computeDiscountPreview,
   formatDiscountLabel,
@@ -418,10 +417,6 @@ function CustomerFormModal({
     }
 
     const cleanedGst = gstNumber.trim().toUpperCase();
-    if (cleanedGst && !GSTIN_REGEX.test(cleanedGst)) {
-      setErr('Invalid GSTIN format. Leave blank if not applicable (example: 33BEWPA6233E1ZO).');
-      return;
-    }
 
     setSubmitting(true);
     try {
@@ -538,7 +533,6 @@ function CustomerFormModal({
               <FileText className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
               <input
                 type="text"
-                maxLength={15}
                 value={gstNumber}
                 onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
                 className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-xl focus:outline-none focus:border-primary font-mono uppercase"
