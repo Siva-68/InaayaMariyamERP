@@ -936,7 +936,7 @@ export async function deleteInvoice(req: Request, res: Response, next: NextFunct
 
     const invoice = await Invoice.findById(rawId).session(session || null);
     if (!invoice) {
-      if (session) await session.abortTransaction();
+      if (session?.inTransaction()) await session.abortTransaction();
       return next(createError('Invoice not found', 404, 'INVOICE_NOT_FOUND'));
     }
 
@@ -1075,7 +1075,7 @@ export async function deleteInvoice(req: Request, res: Response, next: NextFunct
       },
     });
   } catch (error) {
-    if (session) {
+    if (session?.inTransaction()) {
       await session.abortTransaction();
     }
     next(error);
