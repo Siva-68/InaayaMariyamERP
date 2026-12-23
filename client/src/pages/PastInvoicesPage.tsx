@@ -816,7 +816,11 @@ function InvoiceDetailModal({
                 <div className="text-[11px] text-gray-600">
                   {Number(invoice.totalDiscount || 0) > 0 && (
                     <div className="text-emerald-700 font-semibold">
-                      Normal Total: ₹{Number(invoice.subtotalOriginal || 0).toFixed(2)} · Discount: -₹{Number(invoice.totalDiscount).toFixed(2)}
+                      Normal Total: ₹{Number(invoice.subtotalOriginal || 0).toFixed(2)}
+                      {Number(invoice.billDiscountAmount || 0) > 0 && (
+                        <> · Bill Discount: -₹{Number(invoice.billDiscountAmount).toFixed(2)}</>
+                      )}
+                      {' '}· Total Discount: -₹{Number(invoice.totalDiscount).toFixed(2)}
                     </div>
                   )}
                   <div>Taxable Value: ₹{invoice.subtotalTaxable}</div>

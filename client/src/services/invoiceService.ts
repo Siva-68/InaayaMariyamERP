@@ -21,6 +21,10 @@ export interface CreateInvoicePayload {
     discountValue?: string | number | null;
     saveAsDefault?: boolean;
   }>;
+  billDiscount?: {
+    type: DiscountType;
+    value: string | number | null;
+  };
   payment: {
     method: 'cash' | 'upi' | 'split';
     cashAmount: string;

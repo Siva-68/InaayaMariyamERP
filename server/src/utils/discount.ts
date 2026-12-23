@@ -268,3 +268,126 @@ export function escapeRegex(str: string): string {
 
 export const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 export const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
+export interface BillDiscountResult {
+  billDiscountType: DiscountType;
+  billDiscountValue: string;
+  preBillDiscountTotal: string;
+  billDiscountAmount: string;
+  finalGrandTotal: string;
+}
+
+/**
+ * Validates and calculates an overall bill-level discount applied to the post-item-discount subtotal.
+ * Supports Option A (fixed_price = New Bill Total), Option B (percentage), Option C (fixed_amount).
+ */
+export function calculateBillDiscount(
+  preBillDiscountTotalStr: string | number,
+  discountType: DiscountType = 'none',
+  discountValue?: string | number | null
+): { ok: true; result: BillDiscountResult } | { ok: false; error: DiscountValidationError } {
+  const baseTotal = new Decimal(preBillDiscountTotalStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+  if (!baseTotal.isFinite() || baseTotal.lessThanOrEqualTo(0)) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_BILL_TOTAL', message: 'Bill total must be greater than ₹0.' },
+    };
+  }
+
+  const rawVal =
+    discountValue !== undefined && discountValue !== null && discountValue !== ''
+      ? new Decimal(discountValue)
+      : new Decimal(0);
+
+  if (!rawVal.isFinite() || rawVal.isNegative()) {
+    return {
+      ok: false,
+      error: { code: 'INVALID_DISCOUNT', message: 'Bill discount value cannot be negative.' },
+    };
+  }
+
+  if (discountType === 'none') {
+    return {
+      ok: true,
+      result: {
+        billDiscountType: 'none',
+        billDiscountValue: '0.00',
+        preBillDiscountTotal: baseTotal.toFixed(2),
+        billDiscountAmount: '0.00',
+        finalGrandTotal: baseTotal.toFixed(2),
+      },
+    };
+  }
+
+  let finalTotal: Decimal;
+  let storedVal: string;
+
+  if (discountType === 'fixed_price') {
+    if (rawVal.lessThanOrEqualTo(0)) {
+      return {
+        ok: false,
+        error: { code: 'INVALID_DISCOUNT_PRICE', message: 'New bill total must be greater than ₹0.' },
+      };
+    }
+    if (rawVal.greaterThan(baseTotal)) {
+      return {
+        ok: false,
+        error: {
+          code: 'DISCOUNT_EXCEEDS_TOTAL',
+          message: `New bill total (₹${rawVal.toFixed(2)}) cannot exceed subtotal (₹${baseTotal.toFixed(2)}).`,
+        },
+      };
+    }
+    finalTotal = rawVal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    storedVal = finalTotal.toFixed(2);
+  } else if (discountType === 'percentage') {
+    if (rawVal.greaterThanOrEqualTo(100)) {
+      return {
+        ok: false,
+        error: { code: 'EXCESSIVE_DISCOUNT', message: 'Bill percentage discount must be less than 100%.' },
+      };
+    }
+    finalTotal = baseTotal
+      .times(new Decimal(1).minus(rawVal.dividedBy(100)))
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    storedVal = rawVal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+  } else if (discountType === 'fixed_amount') {
+    if (rawVal.greaterThanOrEqualTo(baseTotal)) {
+      return {
+        ok: false,
+        error: {
+          code: 'EXCESSIVE_DISCOUNT',
+          message: `Bill discount amount (₹${rawVal.toFixed(2)}) must be less than subtotal (₹${baseTotal.toFixed(2)}).`,
+        },
+      };
+    }
+    finalTotal = baseTotal.minus(rawVal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    storedVal = rawVal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+  } else {
+    return {
+      ok: false,
+      error: { code: 'INVALID_DISCOUNT_TYPE', message: `Unsupported bill discount type: ${discountType}` },
+    };
+  }
+
+  if (finalTotal.lessThanOrEqualTo(0)) {
+    return {
+      ok: false,
+      error: { code: 'NEGATIVE_BILL_TOTAL', message: 'Final bill total must be greater than ₹0.' },
+    };
+  }
+
+  const discountAmount = baseTotal.minus(finalTotal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+  return {
+    ok: true,
+    result: {
+      billDiscountType: discountType,
+      billDiscountValue: storedVal,
+      preBillDiscountTotal: baseTotal.toFixed(2),
+      billDiscountAmount: discountAmount.greaterThan(0) ? discountAmount.toFixed(2) : '0.00',
+      finalGrandTotal: finalTotal.toFixed(2),
+    },
+  };
+}

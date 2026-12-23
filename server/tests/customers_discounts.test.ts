@@ -3,6 +3,7 @@ import request from 'supertest';
 import app from '../src/index';
 import {
   calculateLineDiscount,
+  calculateBillDiscount,
   isPacketProduct,
   resolveProductType,
   escapeRegex,
@@ -99,6 +100,42 @@ describe('Customer Management & Packet-Only Discount Engine', () => {
         .plus(totals.totalCgst)
         .plus(totals.totalSgst);
       expect(reconstituted.toFixed(2)).toBe('817.50');
+    });
+  });
+
+  describe('Total Bill-Level Discount Calculations (Option A, B, C)', () => {
+    it('Option A (fixed_price): ₹750.00 -> ₹700.00 (₹50.00 bill discount)', () => {
+      const res = calculateBillDiscount('750.00', 'fixed_price', '700.00');
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.result.billDiscountAmount).toBe('50.00');
+        expect(res.result.finalGrandTotal).toBe('700.00');
+      }
+    });
+
+    it('Option B (percentage): ₹750.00 - 10% = ₹675.00 (₹75.00 bill discount)', () => {
+      const res = calculateBillDiscount('750.00', 'percentage', '10');
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.result.billDiscountAmount).toBe('75.00');
+        expect(res.result.finalGrandTotal).toBe('675.00');
+      }
+    });
+
+    it('Option C (fixed_amount): ₹750.00 - ₹45.50 = ₹704.50', () => {
+      const res = calculateBillDiscount('750.00', 'fixed_amount', '45.50');
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.result.billDiscountAmount).toBe('45.50');
+        expect(res.result.finalGrandTotal).toBe('704.50');
+      }
+    });
+
+    it('rejects negative, >=100%, or exceeding bill discounts', () => {
+      expect(calculateBillDiscount('500.00', 'percentage', '-5').ok).toBe(false);
+      expect(calculateBillDiscount('500.00', 'percentage', '100').ok).toBe(false);
+      expect(calculateBillDiscount('500.00', 'fixed_price', '550.00').ok).toBe(false);
+      expect(calculateBillDiscount('500.00', 'fixed_amount', '500.00').ok).toBe(false);
     });
   });
 

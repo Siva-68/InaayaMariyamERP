@@ -32,6 +32,9 @@ export interface Invoice {
   status: 'draft' | 'finalized';
   lines: InvoiceLine[];
   subtotalOriginal?: string | null;
+  billDiscountType?: DiscountType;
+  billDiscountValue?: string | null;
+  billDiscountAmount?: string | null;
   totalDiscount?: string | null;
   subtotalTaxable: string;
   totalCgst: string;

@@ -35,6 +35,7 @@ import {
   isPacketProduct,
   resolveProductType,
   computeDiscountPreview,
+  computeBillDiscountPreview,
   formatDiscountLabel,
 } from '../utils/discount';
 import type { Product } from '../types/product';
@@ -73,6 +74,9 @@ export default function NewBillPage() {
   // Cart & discount editor state
   const [cart, setCart] = useState<CartItem[]>([]);
   const [openDiscountEditorId, setOpenDiscountEditorId] = useState<string | null>(null);
+  const [showBillDiscountEditor, setShowBillDiscountEditor] = useState(false);
+  const [billDiscountType, setBillDiscountType] = useState<DiscountType>('none');
+  const [billDiscountValue, setBillDiscountValue] = useState<string>('');
 
   // Payment state
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'split'>('cash');
@@ -542,18 +546,45 @@ export default function NewBillPage() {
       }
     });
 
+    const preBillTotal = grandTotal;
+    const billDiscPreview = computeBillDiscountPreview(
+      preBillTotal.toFixed(2),
+      billDiscountType,
+      billDiscountValue
+    );
+    if (!billDiscPreview.valid) {
+      hasInvalidDiscount = true;
+    }
+
+    const billDiscountAmount = new Decimal(billDiscPreview.billDiscountAmount);
+    const finalGrandTotal = new Decimal(billDiscPreview.finalGrandTotal);
+
+    if (billDiscountAmount.greaterThan(0) && preBillTotal.greaterThan(0)) {
+      const ratio = finalGrandTotal.dividedBy(preBillTotal);
+      subtotalTaxable = subtotalTaxable.times(ratio).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      const remainingTax = finalGrandTotal.minus(subtotalTaxable);
+      totalCgst = remainingTax.dividedBy(2).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      totalSgst = remainingTax.minus(totalCgst).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    }
+
+    const combinedTotalDiscount = totalDiscount.plus(billDiscountAmount);
+
     return {
       subtotalOriginal: subtotalOriginal.toFixed(2),
-      totalDiscount: totalDiscount.toFixed(2),
+      itemDiscountTotal: totalDiscount.toFixed(2),
+      preBillTotal: preBillTotal.toFixed(2),
+      billDiscountAmount: billDiscountAmount.toFixed(2),
+      billDiscountPreview: billDiscPreview,
+      totalDiscount: combinedTotalDiscount.toFixed(2),
       subtotalTaxable: subtotalTaxable.toFixed(2),
       totalCgst: totalCgst.toFixed(2),
       totalSgst: totalSgst.toFixed(2),
-      grandTotal: grandTotal.toFixed(2),
+      grandTotal: finalGrandTotal.toFixed(2),
       hasUnconfirmedGst,
       hasInvalidDiscount,
       linePreviews,
     };
-  }, [cart]);
+  }, [cart, billDiscountType, billDiscountValue]);
 
   // Sync default cash/upi amount with grand total when cart changes
   useEffect(() => {
@@ -643,6 +674,14 @@ export default function NewBillPage() {
               : {}),
           };
         }),
+        ...(isAdmin && billDiscountType !== 'none' && Number(billDiscountValue) > 0
+          ? {
+              billDiscount: {
+                type: billDiscountType,
+                value: billDiscountValue,
+              },
+            }
+          : {}),
         payment: {
           method: paymentMethod,
           cashAmount: paymentMethod === 'upi' ? '0.00' : cashAmount || '0.00',
@@ -682,6 +721,9 @@ export default function NewBillPage() {
     setWhatsappCustomerUrl('');
     setErrorMessage(null);
     setOpenDiscountEditorId(null);
+    setShowBillDiscountEditor(false);
+    setBillDiscountType('none');
+    setBillDiscountValue('');
   };
 
   const handleDownloadPdf = () => {
@@ -1248,18 +1290,117 @@ export default function NewBillPage() {
               </h3>
 
               <div className="space-y-2 text-sm">
-                {Number(calculations.totalDiscount) > 0 && (
-                  <>
-                    <div className="flex justify-between text-gray-600">
-                      <span>Normal Total (Before Discount):</span>
-                      <span className="font-medium">₹{calculations.subtotalOriginal}</span>
-                    </div>
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>Total Discount (Packet Items):</span>
-                      <span>-₹{calculations.totalDiscount}</span>
-                    </div>
-                  </>
+                {(Number(calculations.itemDiscountTotal) > 0 || Number(calculations.billDiscountAmount) > 0) && (
+                  <div className="flex justify-between text-gray-600">
+                    <span>Normal Total (Before Discount):</span>
+                    <span className="font-medium">₹{calculations.subtotalOriginal}</span>
+                  </div>
                 )}
+                {Number(calculations.itemDiscountTotal) > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-semibold text-xs">
+                    <span>Item Discounts (Packet Items):</span>
+                    <span>-₹{calculations.itemDiscountTotal}</span>
+                  </div>
+                )}
+                {Number(calculations.billDiscountAmount) > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-bold">
+                    <span>
+                      Bill Discount ({formatDiscountLabel(billDiscountType, billDiscountValue)}):
+                    </span>
+                    <span>-₹{calculations.billDiscountAmount}</span>
+                  </div>
+                )}
+
+                {/* Overall Total Bill Discount Editor (Admin Only) */}
+                {isAdmin && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowBillDiscountEditor((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
+                    >
+                      <Tag size={13} />
+                      <span>
+                        {showBillDiscountEditor
+                          ? 'Hide Total Bill Discount'
+                          : Number(calculations.billDiscountAmount) > 0
+                          ? 'Edit Total Bill Discount'
+                          : 'Apply Discount on Total Bill'}
+                      </span>
+                    </button>
+
+                    {showBillDiscountEditor && (
+                      <div className="mt-2 p-3 bg-primary-light/25 border border-primary/20 rounded-xl space-y-2.5 text-xs">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'fixed_price', label: 'Option A: New Total (₹)' },
+                              { id: 'percentage', label: 'Option B: % Off' },
+                              { id: 'fixed_amount', label: 'Option C: ₹ Off' },
+                              { id: 'none', label: 'No Discount' },
+                            ] as Array<{ id: DiscountType; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setBillDiscountType(opt.id);
+                                if (opt.id === 'none') {
+                                  setBillDiscountValue('');
+                                } else if (opt.id === 'fixed_price') {
+                                  setBillDiscountValue(calculations.grandTotal);
+                                } else if (billDiscountType !== opt.id) {
+                                  setBillDiscountValue('');
+                                }
+                              }}
+                              className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                                billDiscountType === opt.id
+                                  ? 'bg-primary text-white'
+                                  : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {billDiscountType !== 'none' && (
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={billDiscountValue}
+                              onChange={(e) => setBillDiscountValue(e.target.value)}
+                              className="w-full sm:w-36 px-3 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-gray-900 focus:outline-none focus:border-primary"
+                              placeholder={
+                                billDiscountType === 'fixed_price'
+                                  ? `e.g. ${calculations.preBillTotal}`
+                                  : billDiscountType === 'percentage'
+                                  ? 'e.g. 5'
+                                  : 'e.g. 50'
+                              }
+                            />
+                            <div className="flex-1 text-[11px]">
+                              {calculations.billDiscountPreview.valid ? (
+                                <span className="text-emerald-800 font-semibold">
+                                  Subtotal ₹{calculations.preBillTotal} →{' '}
+                                  <strong>₹{calculations.billDiscountPreview.finalGrandTotal}</strong>{' '}
+                                  (Save ₹{calculations.billDiscountPreview.billDiscountAmount})
+                                </span>
+                              ) : (
+                                <span className="text-red-600 font-semibold">
+                                  {calculations.billDiscountPreview.error}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex justify-between text-gray-600">
                   <span>Taxable Subtotal:</span>
                   <span className="font-medium">₹{calculations.subtotalTaxable}</span>
@@ -1638,7 +1779,11 @@ export default function NewBillPage() {
                   <div className="text-[11px] text-gray-600">
                     {Number(completedInvoice.totalDiscount || 0) > 0 && (
                       <div className="text-emerald-700 font-semibold">
-                        Normal Total: ₹{Number(completedInvoice.subtotalOriginal || 0).toFixed(2)} · Discount: -₹{Number(completedInvoice.totalDiscount).toFixed(2)}
+                        Normal Total: ₹{Number(completedInvoice.subtotalOriginal || 0).toFixed(2)}
+                        {Number(completedInvoice.billDiscountAmount || 0) > 0 && (
+                          <> · Bill Discount: -₹{Number(completedInvoice.billDiscountAmount).toFixed(2)}</>
+                        )}
+                        {' '}· Total Discount: -₹{Number(completedInvoice.totalDiscount).toFixed(2)}
                       </div>
                     )}
                     <div>Taxable Value: ₹{completedInvoice.subtotalTaxable}</div>

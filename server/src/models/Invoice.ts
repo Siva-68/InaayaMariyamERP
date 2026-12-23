@@ -32,6 +32,9 @@ export interface IInvoice extends Document {
   status: 'draft' | 'finalized';
   lines: IInvoiceLine[];
   subtotalOriginal?: mongoose.Types.Decimal128 | null;
+  billDiscountType?: 'none' | 'fixed_price' | 'percentage' | 'fixed_amount';
+  billDiscountValue?: mongoose.Types.Decimal128 | null;
+  billDiscountAmount?: mongoose.Types.Decimal128 | null;
   totalDiscount?: mongoose.Types.Decimal128 | null;
   subtotalTaxable: mongoose.Types.Decimal128;
   totalCgst: mongoose.Types.Decimal128;
@@ -124,6 +127,13 @@ const InvoiceSchema = new Schema<IInvoice>(
     },
     lines: [InvoiceLineSchema],
     subtotalOriginal: { type: Schema.Types.Decimal128, default: null },
+    billDiscountType: {
+      type: String,
+      enum: ['none', 'fixed_price', 'percentage', 'fixed_amount'],
+      default: 'none',
+    },
+    billDiscountValue: { type: Schema.Types.Decimal128, default: null },
+    billDiscountAmount: { type: Schema.Types.Decimal128, default: null },
     totalDiscount: { type: Schema.Types.Decimal128, default: null },
     subtotalTaxable: { type: Schema.Types.Decimal128, required: true },
     totalCgst: { type: Schema.Types.Decimal128, required: true },
@@ -158,6 +168,8 @@ const InvoiceSchema = new Schema<IInvoice>(
       transform(_doc, ret) {
         const r = ret as Record<string, unknown>;
         if (r.subtotalOriginal) r.subtotalOriginal = r.subtotalOriginal.toString();
+        if (r.billDiscountValue) r.billDiscountValue = r.billDiscountValue.toString();
+        if (r.billDiscountAmount) r.billDiscountAmount = r.billDiscountAmount.toString();
         if (r.totalDiscount) r.totalDiscount = r.totalDiscount.toString();
         if (r.subtotalTaxable) r.subtotalTaxable = r.subtotalTaxable.toString();
         if (r.totalCgst) r.totalCgst = r.totalCgst.toString();

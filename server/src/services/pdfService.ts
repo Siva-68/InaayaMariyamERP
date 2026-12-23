@@ -307,7 +307,8 @@ export function generateInvoicePdf(
     .text(words, margin, y, { width: leftBoxWidth });
 
   // Right: Summary Box with explicit GST percentages applied before total sum
-  const summaryBoxHeight = Math.max(115, 80 + slabs.length * 28 + (hasAnyDiscount ? 30 : 0));
+  const billDiscValNum = Number(invoice.billDiscountAmount?.toString() || 0);
+  const summaryBoxHeight = Math.max(115, 80 + slabs.length * 28 + (hasAnyDiscount ? 30 : 0) + (billDiscValNum > 0 ? 15 : 0));
   doc.rect(rightBoxX, startBottomY, rightBoxWidth, summaryBoxHeight).fillAndStroke('#F9FAFB', grayBorder);
 
   let curSY = startBottomY + 8;
@@ -321,6 +322,15 @@ export function generateInvoicePdf(
       width: rightBoxWidth - 120,
     });
     curSY += 14;
+    if (billDiscValNum > 0) {
+      doc.font(fonts.regular).fontSize(8).fillColor('#059669');
+      doc.text('Bill Discount :', rightBoxX + 10, curSY);
+      doc.font(fonts.bold).text(`-₹${billDiscValNum.toFixed(2)}`, rightBoxX + 110, curSY, {
+        align: 'right',
+        width: rightBoxWidth - 120,
+      });
+      curSY += 14;
+    }
     doc.font(fonts.regular).fontSize(8).fillColor('#059669');
     doc.text('Total Discount :', rightBoxX + 10, curSY);
     doc.font(fonts.bold).text(`-₹${totDisc}`, rightBoxX + 110, curSY, {

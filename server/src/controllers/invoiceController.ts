@@ -14,6 +14,7 @@ import { isReplicaSetCapable } from '../config/db';
 import { calculateInvoiceTotals } from '../utils/money';
 import {
   calculateLineDiscount,
+  calculateBillDiscount,
   isPacketProduct,
   resolveProductType,
   INDIAN_MOBILE_REGEX,
@@ -58,6 +59,15 @@ export const createInvoiceSchema = z.object({
       })
     )
     .min(1, 'At least one product line is required'),
+  billDiscount: z
+    .object({
+      type: z.enum(['none', 'fixed_price', 'percentage', 'fixed_amount']).default('none'),
+      value: z
+        .union([z.string().regex(/^\d+(\.\d{1,3})?$/), z.number().nonnegative()])
+        .nullable()
+        .optional(),
+    })
+    .optional(),
   payment: z.object({
     method: z.enum(['cash', 'upi', 'split']),
     cashAmount: z.string().regex(/^\d+(\.\d{1,2})?$/).default('0.00'),
@@ -90,6 +100,7 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
     customerType,
     customerEmail,
     lines,
+    billDiscount,
     payment,
   } = req.body;
 
@@ -358,6 +369,48 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       }))
     );
 
+    // 4b. Optional Overall Bill-Level Discount (Admin only)
+    const reqBillDiscType: DiscountType = billDiscount?.type || 'none';
+    const reqBillDiscValue = billDiscount?.value ?? 0;
+
+    if (reqBillDiscType !== 'none' && Number(reqBillDiscValue) > 0 && !isAdmin) {
+      return next(
+        createError(
+          'Only administrators are authorized to apply a discount on the total bill.',
+          403,
+          'FORBIDDEN'
+        )
+      );
+    }
+
+    const billDiscEval = calculateBillDiscount(totals.grandTotal, reqBillDiscType, reqBillDiscValue);
+    if (!billDiscEval.ok) {
+      return next(createError(billDiscEval.error.message, 422, billDiscEval.error.code));
+    }
+
+    const billDiscRes = billDiscEval.result;
+    const preBillTotal = new Decimal(billDiscRes.preBillDiscountTotal);
+    const billDiscAmt = new Decimal(billDiscRes.billDiscountAmount);
+    const grandTotal = new Decimal(billDiscRes.finalGrandTotal);
+
+    // Proportionally adjust taxable / CGST / SGST when a bill-level discount is applied
+    // so subtotalTaxable + totalCgst + totalSgst === grandTotal exactly with zero paise drift
+    let finalSubtotalTaxable = new Decimal(totals.subtotalTaxable);
+    let finalTotalCgst = new Decimal(totals.totalCgst);
+    let finalTotalSgst = new Decimal(totals.totalSgst);
+
+    if (billDiscAmt.greaterThan(0) && preBillTotal.greaterThan(0)) {
+      const ratio = grandTotal.dividedBy(preBillTotal);
+      finalSubtotalTaxable = new Decimal(totals.subtotalTaxable)
+        .times(ratio)
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      const remainingTax = grandTotal.minus(finalSubtotalTaxable);
+      finalTotalCgst = remainingTax.dividedBy(2).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      finalTotalSgst = remainingTax.minus(finalTotalCgst).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    }
+
+    const combinedTotalDiscount = totalDiscount.plus(billDiscAmt);
+
     // 5. Payment breakdown calculation
     const cash = new Decimal(payment.cashAmount || '0.00');
     const upi = new Decimal(payment.upiAmount || '0.00');
@@ -371,7 +424,6 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       amountPaid = cash.plus(upi);
     }
 
-    const grandTotal = new Decimal(totals.grandTotal);
     const outstandingAmount = grandTotal.minus(amountPaid).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     if (amountPaid.greaterThan(grandTotal)) {
@@ -397,7 +449,7 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
       const invoiceNumber = await getNextInvoiceNumber(session || undefined);
 
       // Record / Update Customer record in separate 'customers' collection first so we can link customerId
-      const grandTotalDec = new Decimal(totals.grandTotal);
+      const grandTotalDec = grandTotal;
       let customerDoc = existingCustomer;
       const cleanedAddress = customerAddress !== undefined ? (customerAddress ? String(customerAddress).trim() : null) : undefined;
       const cleanedGst = customerGstNumber !== undefined ? (customerGstNumber ? String(customerGstNumber).trim().toUpperCase() : null) : undefined;
@@ -562,11 +614,14 @@ export async function createInvoice(req: Request, res: Response, next: NextFunct
             status: 'finalized',
             lines: snapshotLines,
             subtotalOriginal: mongoose.Types.Decimal128.fromString(subtotalOriginal.toFixed(2)),
-            totalDiscount: mongoose.Types.Decimal128.fromString(totalDiscount.toFixed(2)),
-            subtotalTaxable: mongoose.Types.Decimal128.fromString(totals.subtotalTaxable),
-            totalCgst: mongoose.Types.Decimal128.fromString(totals.totalCgst),
-            totalSgst: mongoose.Types.Decimal128.fromString(totals.totalSgst),
-            grandTotal: mongoose.Types.Decimal128.fromString(totals.grandTotal),
+            billDiscountType: billDiscRes.billDiscountType,
+            billDiscountValue: mongoose.Types.Decimal128.fromString(billDiscRes.billDiscountValue),
+            billDiscountAmount: mongoose.Types.Decimal128.fromString(billDiscRes.billDiscountAmount),
+            totalDiscount: mongoose.Types.Decimal128.fromString(combinedTotalDiscount.toFixed(2)),
+            subtotalTaxable: mongoose.Types.Decimal128.fromString(finalSubtotalTaxable.toFixed(2)),
+            totalCgst: mongoose.Types.Decimal128.fromString(finalTotalCgst.toFixed(2)),
+            totalSgst: mongoose.Types.Decimal128.fromString(finalTotalSgst.toFixed(2)),
+            grandTotal: mongoose.Types.Decimal128.fromString(grandTotal.toFixed(2)),
             amountPaid: mongoose.Types.Decimal128.fromString(amountPaid.toFixed(2)),
             outstandingAmount: mongoose.Types.Decimal128.fromString(
               outstandingAmount.greaterThan(0) ? outstandingAmount.toFixed(2) : '0.00'

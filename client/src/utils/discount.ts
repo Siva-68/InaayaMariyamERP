@@ -145,3 +145,67 @@ export function formatDiscountLabel(discountType: DiscountType, discountValue: s
   if (discountType === 'fixed_amount') return `₹${num.toFixed(2)} Off`;
   return '';
 }
+
+export interface ClientBillDiscountPreview {
+  valid: boolean;
+  error?: string;
+  preBillTotal: string;
+  billDiscountAmount: string;
+  finalGrandTotal: string;
+}
+
+export function computeBillDiscountPreview(
+  preBillTotalStr: string,
+  discountType: DiscountType,
+  discountValueStr: string | number
+): ClientBillDiscountPreview {
+  const base = new Decimal(preBillTotalStr || '0').toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  if (discountType === 'none' || discountValueStr === '' || discountValueStr === null || discountValueStr === undefined) {
+    return {
+      valid: true,
+      preBillTotal: base.toFixed(2),
+      billDiscountAmount: '0.00',
+      finalGrandTotal: base.toFixed(2),
+    };
+  }
+
+  let raw: Decimal;
+  try {
+    raw = new Decimal(discountValueStr);
+  } catch {
+    return { valid: false, error: 'Enter a valid number', preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+  }
+
+  if (raw.isNegative()) {
+    return { valid: false, error: 'Discount cannot be negative', preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+  }
+
+  let finalTotal: Decimal;
+  if (discountType === 'fixed_price') {
+    if (raw.lessThanOrEqualTo(0)) {
+      return { valid: false, error: 'New total must be > ₹0', preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+    }
+    if (raw.greaterThan(base)) {
+      return { valid: false, error: `Cannot exceed ₹${base.toFixed(2)}`, preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+    }
+    finalTotal = raw.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  } else if (discountType === 'percentage') {
+    if (raw.greaterThanOrEqualTo(100)) {
+      return { valid: false, error: 'Must be less than 100%', preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+    }
+    finalTotal = base.times(new Decimal(1).minus(raw.dividedBy(100))).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  } else {
+    if (raw.greaterThanOrEqualTo(base)) {
+      return { valid: false, error: `Must be less than ₹${base.toFixed(2)}`, preBillTotal: base.toFixed(2), billDiscountAmount: '0.00', finalGrandTotal: base.toFixed(2) };
+    }
+    finalTotal = base.minus(raw).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  }
+
+  const diff = base.minus(finalTotal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  return {
+    valid: true,
+    preBillTotal: base.toFixed(2),
+    billDiscountAmount: diff.greaterThan(0) ? diff.toFixed(2) : '0.00',
+    finalGrandTotal: finalTotal.toFixed(2),
+  };
+}
